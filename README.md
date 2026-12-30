@@ -11,9 +11,9 @@ Put an idle PC to work. DualRender uses a trusted wired or wireless LAN to distr
 | Channel | Release | Windows x64 |
 | --- | --- | --- |
 | Stable | [v1.5.0](https://github.com/sage-owl-34-5944/DualRender-Public/releases/tag/v1.5.0) | [English](https://github.com/sage-owl-34-5944/DualRender-Public/releases/download/v1.5.0/DualRender-v1.5.0-English-Public-Windows.zip) · [中文](https://github.com/sage-owl-34-5944/DualRender-Public/releases/download/v1.5.0/DualRender-v1.5.0-Chinese-Public-Windows.zip) |
-| Preview | [v1.5.1](https://github.com/sage-owl-34-5944/DualRender-Public/releases/tag/v1.5.1) | [English](https://github.com/sage-owl-34-5944/DualRender-Public/releases/download/v1.5.1/DualRender-v1.5.1-English-Public-Windows.zip) · [中文](https://github.com/sage-owl-34-5944/DualRender-Public/releases/download/v1.5.1/DualRender-v1.5.1-Chinese-Public-Windows.zip) |
+| Preview | [v1.6.0](https://github.com/sage-owl-34-5944/DualRender-Public/releases/tag/v1.6.0) | [English](https://github.com/sage-owl-34-5944/DualRender-Public/releases/download/v1.6.0/DualRender-v1.6.0-English-Public-Windows.zip) · [中文](https://github.com/sage-owl-34-5944/DualRender-Public/releases/download/v1.6.0/DualRender-v1.6.0-Chinese-Public-Windows.zip) |
 
-Use Stable for regular use. Preview introduces easier wired deployment and has not yet completed physical two-PC acceptance. Test with an isolated workspace. The automatic updater checks stable releases only.
+Use Stable for regular use. Preview adds the dark workstation, verified frame review, dual timelines and measured device progress, alongside easier wired deployment. Physical two-PC acceptance is pending. The automatic updater checks stable releases only.
 
 ## What it does
 
@@ -30,7 +30,7 @@ Use Stable for regular use. Preview introduces easier wired deployment and has n
 3. On the other PC, download and run the suggested Worker, confirm pairing, and prepare Blender from the host. Click **Join / resume**.
 4. Render one test frame, verify the received image, and start the full frame range.
 
-In stable v1.5.0, use the existing adapter selection and temporary worker URL. The v1.5.1 preview adds automatic wired-discovery assistance and a short address with a six-digit download code.
+In stable v1.5.0, use the existing adapter selection and temporary worker URL. The v1.5.1 preview adds automatic wired-discovery assistance and a short address with a six-digit download code. The v1.6.0 preview retains these features and adds the review workstation.
 
 [Full setup guide](docs/Quickstart.md) · [Networking and recovery](docs/Networking.md) · [CLI and MCP](docs/CLI-MCP.md) · [Architecture](docs/Architecture.md)
 
@@ -38,6 +38,7 @@ In stable v1.5.0, use the existing adapter selection and temporary worker URL. T
 
 | Version | Changes |
 | --- | --- |
+| [v1.6.0 Preview](https://github.com/sage-owl-34-5944/DualRender-Public/releases/tag/v1.6.0) | Workstation, verified frame playback, A/B, dual timelines and measured sample/transfer progress. |
 | [v1.5.1 Preview](https://github.com/sage-owl-34-5944/DualRender-Public/releases/tag/v1.5.1) | Wired adapter detection, shorter browser deployment address, one-time download code and trusted worker reconnect. |
 | [v1.5.0 Stable](https://github.com/sage-owl-34-5944/DualRender-Public/releases/tag/v1.5.0) | Project wizard, worker download, trial rendering, optional updates, cache and upload recovery, corrected Windows CI. |
 | [v1.4.0](https://github.com/sage-owl-34-5944/DualRender-Public/releases/tag/v1.4.0) | Portable bilingual release and resident Blender backend for the built-in workflow. |

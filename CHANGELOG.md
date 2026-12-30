@@ -1,5 +1,13 @@
 # Changelog
 
+## v1.6.0 (preview)
+
+- [Release notes](https://github.com/sage-owl-34-5944/DualRender-Public/releases/tag/v1.6.0): dark workstation, verified frame preview, dual tracks, direct PNG playback, A/B and measured device telemetry. Physical two-PC verification is pending.
+
+## v1.5.1 (preview)
+
+- [Release notes](https://github.com/sage-owl-34-5944/DualRender-Public/releases/tag/v1.5.1): wired-discovery assistance, short-code worker deployment and trusted reconnect.
+
 ## 1.5.0
 
 - Check for stable releases asynchronously. Users choose whether to download and switch when idle. Keep the previous folder. Install manually once from 1.4.0.
