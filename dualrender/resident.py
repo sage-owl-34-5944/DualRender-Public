@@ -1,0 +1,181 @@
+"""One Blender child per worker, tied to the active scene and its driver state."""
+import collections
+import json
+import os
+import queue
+import statistics
+import subprocess
+import threading
+import time
+from pathlib import Path
+
+from .storage import worker_env
+
+NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+
+
+def scene_key(task):
+    # Built-in frame driver is verified; third-party scripts use separate batches.
+    if task.get("driver") != "frames":
+        return None
+    return (task["job"], "frames", task.get("profile"), task.get("engine_sha"),
+            tuple(sorted((name, meta["sha"]) for name, meta in task["assets"].items())))
+
+
+def steady(samples):
+    """Typical seconds per frame without one-off cold starts."""
+    return statistics.median(samples[-13:]) if samples else None
+
+
+def memory():
+    if os.name!='nt':
+        return None
+    exe = Path(os.environ.get("SystemRoot", r"C:\Windows"))/"System32"/"nvidia-smi.exe"
+    if not exe.is_file():
+        return None
+    try:
+        out = subprocess.check_output([str(exe),'--query-gpu=memory.used,memory.total',
+                                       '--format=csv,noheader,nounits'],timeout=3,
+                                      creationflags=NO_WINDOW,stderr=subprocess.DEVNULL)
+        lines = out.decode('ascii').strip().splitlines()
+        if len(lines)==1:
+            used,total=map(int,lines[0].split(','))
+            if total>0:
+                return used,total
+    except (ValueError, OSError, subprocess.SubprocessError):
+        pass
+    return None
+
+
+def pressure(samples):
+    if len(samples)<3:
+        return False
+    a,b,c=samples[-3:]
+    return (a[1]==b[1]==c[1] and c[0]>=.94*c[1] and b[0]>=.89*b[1]
+            and a[0]+64<b[0]<c[0]-64 and c[0]-a[0]>=384)
+
+
+class Session:
+    def __init__(self, key, cmd, base, report):
+        self.key=key
+        self.report=report
+        self.frames=0
+        self.batches=0
+        self.times=[]
+        self.memory=[]
+        self.lines=queue.Queue()
+        self.tail=collections.deque(maxlen=8)
+        self.began=time.monotonic()
+        tmp=base/'resident-tmp'
+        tmp.mkdir(exist_ok=True)
+        self.proc=subprocess.Popen(cmd,stdin=subprocess.PIPE,stdout=subprocess.PIPE,
+                  stderr=subprocess.STDOUT,creationflags=NO_WINDOW,cwd=base,env=worker_env(tmp))
+        self.reader=threading.Thread(target=self._read,daemon=True)
+        self.reader.start()
+
+    def _read(self):
+        try:
+            for raw in self.proc.stdout:
+                line=raw.decode('utf8','replace').strip()
+                if line.startswith('DR140 '):
+                    self.lines.put(line[6:])
+                else:
+                    self.tail.append(line[:260])
+                    if line.startswith(('DR DEVICE','Traceback','Error:','RuntimeError:','ValueError:')):
+                        self.lines.put(('log',line[:350]))
+        finally:
+            self.lines.put(None)
+
+    def write(self,s):
+        self.proc.stdin.write((s+'\n').encode('ascii'))
+        self.proc.stdin.flush()
+
+    def close(self):
+        if self.proc.poll() is None:
+            try:
+                self.write('quit')
+                self.proc.wait(timeout=12)
+            except (OSError, ValueError, subprocess.TimeoutExpired):
+                if self.proc.poll() is None:
+                    self.proc.terminate()
+                    try:
+                        self.proc.wait(timeout=5)
+                    except subprocess.TimeoutExpired:
+                        self.proc.kill()
+                        self.proc.wait()
+        self.reader.join(timeout=2)
+        for stream in (self.proc.stdin, self.proc.stdout):
+            try:
+                stream.close()
+            except OSError:
+                # Windows can report EINVAL when flushing a broken pipe after a crash.
+                pass
+        self.report(f"已释放常驻 Blender PID {self.proc.pid} · {self.batches} 批 / {self.frames} 帧")
+
+    def run(self, w, task, out, expected):
+        done=set()
+        lease=task["lease"]
+        warm=self.frames>0
+        pid=self.proc.pid
+        n=len(expected)
+        w.detail=f"常驻 PID {pid} · "+("复用场景" if warm else "加载场景与首帧准备")
+        self.report(f"{w.detail} · 批次 {self.batches+1} · {n} 帧")
+        begin=last=time.monotonic()
+        ready=False
+        self.write(lease)
+        while True:
+            try:
+                event=self.lines.get(timeout=1)
+            except queue.Empty:
+                if w._lease_lost.is_set():
+                    return "paused"
+                if time.monotonic()-last>3600:
+                    raise RuntimeError('常驻内核一小时未返回帧')
+                continue
+            if event is None:
+                raise RuntimeError('Blender 提前退出：'+' | '.join(self.tail)[-480:])
+            if isinstance(event,tuple):
+                self.report(event[1])
+                continue
+            token,tag,*values=json.loads(event)
+            if token!=lease:
+                raise RuntimeError('批次应答不匹配')
+            if tag=='ready' and values==[pid] and not ready:
+                ready=True
+                if not warm:
+                    self.report(f'模型与脚本初始化 {time.monotonic()-self.began:.1f} 秒，开始首帧')
+                    w.detail=f'常驻 PID {pid} · 首帧预热'
+                continue
+            if not ready:
+                raise RuntimeError('内核未就绪')
+            if tag=='end':
+                self.batches+=1
+                if len(done)==n:
+                    return 'done'
+                if w.stopfile.exists() or w.stop.is_set():
+                    return 'paused'
+                raise RuntimeError('本批帧未全部输出')
+            if tag!='image' or len(values)!=1 or values[0] not in expected:
+                raise RuntimeError('内核返回未知帧')
+            rel=values[0]
+            fid=expected[rel]
+            path=out/rel
+            if fid in done or path.resolve()!=path or not path.is_file():
+                raise RuntimeError('帧路径或序号无效')
+            dur=time.monotonic()-last
+            if not w._put_frame(fid,task['job'],lease,path,dur,done):
+                w.stopfile.touch()
+                self.write('stop '+lease)
+                return 'paused' if w._lease_lost.is_set() else 'error'
+            if self.frames:
+                self.times=(self.times+[dur])[-13:]
+            else:
+                self.report(f'首帧 {fid} 含初始化 {time.monotonic()-begin:.1f} 秒，后续复用场景')
+            self.frames+=1
+            w.detail=f"常驻 PID {pid} · 本批 {len(done)}/{n}"
+            if self.times:
+                w.detail+=f" · 估余 {(n-len(done))*steady(self.times)/60:.1f} 分"
+            if w.stop.is_set() or w._lease_lost.is_set():
+                w.stopfile.touch()
+            last=time.monotonic()
+            self.write('ack '+lease)
