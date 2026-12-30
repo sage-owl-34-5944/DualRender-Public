@@ -70,7 +70,7 @@ codex mcp add dualrender -- $dr mcp
 其他支持 stdio 的客户端可使用下列示例。请按安装位置修改路径。
 
 ```json
-{"mcpServers":{"dualrender":{"command":"D:/双机互通渲染/versions/1.3.4/dualrender.exe","args":["mcp"]}}}
+{"mcpServers":{"dualrender":{"command":"D:/DualRender-1.5.0/dualrender.exe","args":["mcp"]}}}
 ```
 
 可直接对 AI 说「用 dualrender 检查镜头预设，核对模型版本及总帧数，再做单机演练，不要开始渲染」。若会话中还没有新工具，可重新打开 Codex 并新建对话，或直接用 CLI。

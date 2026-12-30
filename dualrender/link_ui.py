@@ -61,7 +61,7 @@ class LinkUI:
             text(card,desc,10).pack(anchor="w",pady=(4,20))
             tk.Button(card, text="进入主机管理   →" if not i else "自动查找主机   →", bg=fill, fg="white",
                       activebackground="#143d53", activeforeground="white", font=("Microsoft YaHei UI",11,"bold"),
-                      bd=0, pady=10, cursor="hand2", command=lambda n=i:self.choose_role(n)).pack(fill="x")
+                      bd=0, pady=10, cursor="hand2", command=lambda n=i: self.open_wizard() if not n and hasattr(self,'open_wizard') else self.choose_role(n)).pack(fill="x")
         audit_bar = tk.Frame(center,bg=bg)
         audit_bar.pack(fill="x")
         text(audit_bar,"本机自检    /    "+socket.gethostname(),11,"#142e42","bold").pack(side="left")

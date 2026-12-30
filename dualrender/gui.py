@@ -42,7 +42,7 @@ def list_local_ips():
         ps = ("[Console]::OutputEncoding=[Text.Encoding]::UTF8; Get-NetAdapter -ErrorAction SilentlyContinue | Where-Object { $_.Status -eq 'Up' } | ForEach-Object { "
               "$a=$_; $p=if($a.HardwareInterface){'1'}else{'0'}; "
               "Get-NetIPAddress -InterfaceIndex $a.ifIndex -AddressFamily IPv4 -ErrorAction SilentlyContinue | "
-              "Where-Object { $_.IPAddress -notlike '127.*' -and $_.IPAddress -notlike '169.254.*' } | "
+              "Where-Object { $_.IPAddress -notlike '127.*' } | "
               "ForEach-Object { '{0}|{1}|{2}' -f $_.IPAddress,$a.Name,$p } }")
         r = subprocess.run(["powershell.exe", "-NoProfile", "-Command", ps], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
                            creationflags=NO_WINDOW, timeout=8, encoding="utf-8", errors="replace")
@@ -57,7 +57,7 @@ def list_local_ips():
         try:
             for x in socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET):
                 ip = x[4][0]
-                if not ip.startswith(("127.", "169.254.")):
+                if not ip.startswith("127."):
                     out.append((ip, "", True))
         except OSError:
             pass
@@ -416,6 +416,8 @@ class App(GuidedUI, DeskUI, LinkUI, tk.Tk):
         self.model = sv("model", "")
         self.engine = sv("engine", "")
         self.blender = sv("blender", checks.find_blender())
+        if not Path(self.blender.get()).is_file():
+            self.blender.set(checks.find_blender())
         self.blender.trace_add("write",self._sync_blender)
         self.ffmpeg = sv("ffmpeg", "")
         self.profile = sv("profile", "draft")
@@ -1404,7 +1406,7 @@ class App(GuidedUI, DeskUI, LinkUI, tk.Tk):
         exe = self.blender.get().strip()
         if not exe or not Path(exe).is_file():
             return messagebox.showerror("错误", "请先选择便携 Blender 的 blender.exe")
-        if not messagebox.askyesno("打包便携内核", "将把所选便携 Blender 的运行文件压缩到主机数据目录（约 400+ MB，需一两分钟）。副机首次领取任务时会自动下载并校验；不改系统设置。继续？"):
+        if not messagebox.askyesno("打包便携内核", "请确认所选 Blender 是未定制的原厂安装。打包并验证后，配对副机会自动下载缺少的组件。继续？"):
             return
         self.run_bg(lambda: self.report("已生成 " + str(self.c.runtime_pack(exe))))
 
@@ -1716,6 +1718,12 @@ def main():
         ctypes.windll.kernel32.SetDllDirectoryW(None)
     if "--self-test" in sys.argv:
         app.withdraw()
+        if '--wizard-test' in sys.argv:
+            from . import wizard
+            wizard.attach(app)
+            app.open_wizard()
+            app._wizard.withdraw()
+            assert app._wizard.go.instate(['disabled'])
         app.update_idletasks()
         app.update()
         try:
@@ -1731,6 +1739,9 @@ def main():
         finally:
             app.destroy()
         return
+    from . import wizard, updates
+    wizard.attach(app)
+    app.after(650, lambda: updates.check(app))
     app.mainloop()
 
 

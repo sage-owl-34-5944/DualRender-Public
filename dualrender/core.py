@@ -14,6 +14,7 @@ from pathlib import Path
 from PIL import Image
 
 from . import VERSION, outputs, resident
+from . import delivery, portable, outbox
 from .lan import Pairing
 from .job_queue import JobQueue
 from .workspace import Workspace
@@ -282,9 +283,11 @@ if opts.get("samples"):
     sc.cycles.samples = int(opts["samples"])
 if opts.get("resolution_percent"):
     r.resolution_percentage = int(opts["resolution_percent"])
+depth = getattr(r.image_settings,"color_depth","8")
+mode = getattr(r.image_settings,"color_mode","RGB")
 r.image_settings.file_format = "PNG"
-r.image_settings.color_mode = "RGB"
-r.image_settings.color_depth = "8"
+r.image_settings.color_mode = mode if mode in {"BW","RGBA","RGB"} else "RGB"
+r.image_settings.color_depth = "8" if depth=="8" else "16"
 r.image_settings.compression = 20
 print("DR DEVICE", r.engine, r.resolution_x, r.resolution_y, r.resolution_percentage, getattr(getattr(sc, "cycles", None), "device", "?"), flush=True)
 total = len(q["todo"])
@@ -292,7 +295,18 @@ for i, (fid, frame) in enumerate(q["todo"], 1):
     if (Path(__file__).resolve().parent / "STOP").exists():
         print("DR PAUSED", flush=True)
         break
+    if opts.get("camera"):
+        # Only a still override may detach cuts in this disposable scene.
+        for marker in sc.timeline_markers:
+            if marker.camera:
+                marker.camera = None
     sc.frame_set(int(frame))
+    if opts.get("camera"):
+        cam = sc.objects.get(opts["camera"])
+        if not cam or cam.type != "CAMERA":
+            raise ValueError("Unknown camera")
+        sc.camera = cam
+    print("DR CURRENT", fid, flush=True)
     dest = root / ("%06d.png" % int(fid))
     tmp = root / ("%06d.partial.png" % int(fid))
     r.filepath = str(tmp)
@@ -717,7 +731,7 @@ class Coordinator(JobQueue):
                 changed[str(f["id"])] = f["tries"]
             self._journal({"e": "tries", "n": changed})
             keys = ("id", "j", "k", "n") if s["layout"] == "shot" else ("id", "frame")
-            return {"mode": "work", "job": s["job"], "lease": lease, "driver": s["driver"], "layout": s["layout"],
+            return {"mode": "work", 'epoch': outbox.epoch(self), "job": s["job"], "lease": lease, "driver": s["driver"], "layout": s["layout"],
                     "profile": s.get("profile", ""), "assets": s["assets"], "size": s["size"],
                     "engine": s["engine"], "engine_sha": s["engine_sha"],
                     "frames": [[f[k] for k in keys] for f in batch]}
@@ -890,6 +904,7 @@ class Coordinator(JobQueue):
             outputs.frames(self.root,s,check=True)
             hist = outputs.base(self.root,s) / "history"; hist.mkdir(parents=True, exist_ok=True)
             ts = time.strftime("%Y%m%d-%H%M%S")+"-"+uuid.uuid4().hex[:6]
+            outbox.rotate(self)
             for f in targets:
                 if f["status"] == "done":
                     p = self.images(f["id"])
@@ -1044,29 +1059,7 @@ class Coordinator(JobQueue):
 
     # ---------- runtime bundle ----------
     def runtime_pack(self, exe):
-        exe = Path(exe).resolve()
-        if not exe.is_file() or exe.name.lower() != "blender.exe":
-            raise ValueError("请选择便携 Blender 的 blender.exe")
-        base = exe.parent; dest = self.root / "blender-runtime.zip"; tmp = self.root / "blender-runtime.building.zip"
-        if self.root.is_relative_to(base):
-            raise ValueError("主机数据目录不能位于 Blender 程序目录")
-        with zipfile.ZipFile(tmp, "w", zipfile.ZIP_DEFLATED, compresslevel=1, allowZip64=True) as z:
-            version_dirs = [x for x in base.iterdir() if x.is_dir() and re.fullmatch(r"\d+\.\d+", x.name)]
-            if not version_dirs:
-                raise ValueError("不是完整的便携 Blender 运行目录")
-            dirs = version_dirs + [d for d in (base / "blender.shared", base / "blender.crt", base / "license") if d.is_dir()]
-            root_names = {"blender.exe", "blender-launcher.exe", "blender_cpu_check.dll", "BlendThumb.dll", "cycles_kernel_oneapi_aot.dll",
-                          "python3.dll", "ucrtbase.dll", "copyright.txt", "readme.html", "oculus.json"}
-            for f in base.iterdir():
-                if f.is_file() and (f.name in root_names or re.fullmatch(r"python\d+\.dll", f.name)):
-                    z.write(f, f.name)
-            for directory in dirs:
-                for f in directory.rglob("*"):
-                    if f.is_file() and not f.is_symlink() and f.suffix.lower() not in (".blend", ".blend1", ".pdb", ".lib"):
-                        z.write(f, f.relative_to(base))
-        os.replace(tmp, dest)
-        atomic_json(self.root / "runtime.json", {"size": dest.stat().st_size, "sha": sha(dest), "engine": version(exe), "engine_sha": sha(exe)})
-        return dest
+        return portable.pack(self, exe)
 
     def runtime_info(self):
         try:
@@ -1098,16 +1091,12 @@ def handler_for(c):
             return True
 
         def stream(self, p):
-            if not p.is_file():
-                return self.js({"error": "文件不存在"}, 404)
-            self.send_response(200)
-            self.send_header("Content-Length", str(p.stat().st_size))
-            self.send_header("Content-Type", "application/octet-stream")
-            self.end_headers()
-            with p.open("rb") as f:
-                shutil.copyfileobj(f, self.wfile, 1024 * 1024)
+            return delivery.stream(self, p)
 
         def do_GET(self):
+            if self.path.startswith('/w/'):
+                from .bootstrap import serve
+                return serve(self,c)
             if self.path == "/api/hello":
                 return self.js(c.pairing.hello())
             if not self.auth():
@@ -1120,8 +1109,9 @@ def handler_for(c):
                     return self.js(c.status())
                 if self.path == "/api/runtime":
                     return self.js(c.runtime_info() or {})
-                if self.path == "/api/runtime/file":
-                    return self.stream(c.root / "blender-runtime.zip")
+                match = re.fullmatch('/api/component/([0-9a-f]{64})',self.path)
+                if match and any(x['sha']==match[1] for x in (c.runtime_info() or {}).get('components',[])):
+                    return self.stream(c.root/'components'/(match[1]+'.zip'))
                 m = re.fullmatch(r"/api/asset/([a-f0-9]{16})/(model\.blend|film\.py|config\.json|shots\.json|job\.json)", self.path)
                 if m and c.state and m[1] == c.state["job"]:
                     return self.stream(c.jobdir() / "assets" / m[2])
@@ -1161,6 +1151,8 @@ def handler_for(c):
                 if self.path == "/api/check/result":
                     c.save_test(node,d.get("result"))
                     return self.js({"saved":True})
+                if self.path == '/api/resume':
+                    return self.js(outbox.reserve(c,node,d))
                 if self.path == "/api/claim":
                     return self.js(c.claim(node, name, detail, d.get('hardware')))
                 if self.path == "/api/heartbeat":
@@ -1178,7 +1170,7 @@ def handler_for(c):
                 if self.path == "/api/check/file":
                     from .diagnostics import receive_test
                     return receive_test(self)
-                m = re.fullmatch(r"/api/frame/([0-9]+)", self.path)
+                m = re.fullmatch(r"/api/frame/(-?[0-9]+)", self.path)
                 if not m:
                     return self.js({"error": "未知路径"}, 404)
                 n = int(self.headers.get("Content-Length", "0"))
@@ -1232,24 +1224,27 @@ class Client:
             raise RuntimeError(msg) from e
 
     def download(self, path, p, meta):
-        p = Path(p); p.parent.mkdir(parents=True, exist_ok=True)
-        if p.is_file() and p.stat().st_size == meta["size"] and sha(p) == meta["sha"]:
-            return
-        tmp = p.with_suffix(p.suffix + ".part")
-        req = urllib.request.Request(self.url + path, headers={"X-DR-Key": self.key})
-        with self.net.open(req, timeout=120) as r, tmp.open("wb") as f:
-            shutil.copyfileobj(r, f, 1024 * 1024)
-        if tmp.stat().st_size != meta["size"] or sha(tmp) != meta["sha"]:
-            tmp.unlink(missing_ok=True)
-            raise RuntimeError("缓存文件校验失败")
-        os.replace(tmp, p)
+        return delivery.download(self, path, p, meta)
 
     def put(self, fid, node, job, lease, p, dur=0):
-        b = p.read_bytes()
-        req = urllib.request.Request(self.url + f"/api/frame/{fid}", method="PUT", data=b, headers={
-            "X-DR-Key": self.key, "X-DR-Node": node, "X-DR-Job": job, "X-DR-Lease": lease,
-            "X-DR-SHA256": hashlib.sha256(b).hexdigest(), "X-DR-Dur": str(round(float(dur or 0), 2))})
-        with self.net.open(req, timeout=120) as r:
+        size = p.stat().st_size
+        if not 0 < size <= MAX_IMAGE:
+            raise ValueError(delivery.tr('PNG exceeds the transfer limit','PNG 超过传输上限'))
+        digest = sha(p)
+        started = time.monotonic()
+        self.transfer = f'↑ #{fid}  0%'
+        def chunks():
+            n = 0
+            with p.open('rb') as stream:
+                while block := stream.read(512*1024):
+                    n += len(block)
+                    yield block
+                    self.transfer = f'↑ #{fid}  {n*100/size:.0f}%  {n/2**20/max(.001,time.monotonic()-started):.1f} MiB/s'
+        req = urllib.request.Request(self.url + f'/api/frame/{fid}',method='PUT',data=chunks(),headers={
+            'Content-Length':str(size),'X-DR-Key':self.key,'X-DR-Node':node,'X-DR-Job':job,
+            'X-DR-Lease':lease,'X-DR-SHA256':digest,'X-DR-Dur':str(round(float(dur or 0),2))})
+        with self.net.open(req,timeout=120) as r:
+            self.transfer = f'↑ #{fid}  100%  {size/2**20/max(.001,time.monotonic()-started):.1f} MiB/s'
             return json.load(r)
 
 
@@ -1259,6 +1254,9 @@ class Worker:
         self.workspace = Workspace(cache,report)
         self.cache = self.workspace.root
         self._batch_loop = False
+        self.pipeline = False
+        self.frames_only = False
+        self.current_frame = None
         self.resident_enabled = True
         self.session = None
         self._legacy_jobs = set()
@@ -1313,7 +1311,7 @@ class Worker:
             raise ValueError("临时文件位置异常")
         # The private directory lives only as long as this active job.
         stamp = base / (name + ".ok")
-        if target.is_file() and target.stat().st_size == meta["size"] and stamp.is_file() and stamp.read_text("ascii").strip()==meta["sha"]:
+        if target.is_file() and sha(target)==meta['sha'] and target.stat().st_size == meta["size"] and stamp.is_file() and stamp.read_text("ascii").strip()==meta["sha"]:
             return
         self.client.download(f"/api/asset/{job}/{name}",target,meta)
         stamp.write_text(meta["sha"],"ascii")
@@ -1328,20 +1326,16 @@ class Worker:
                 raise RuntimeError("本机没有匹配的 Blender；请主机先点击“打包便携内核”，或在本机选择已存在的 blender.exe")
             if not re.fullmatch(r"[a-fA-F0-9]{64}",str(meta["engine_sha"])):
                 raise ValueError("内核标识无效")
-            base = self.cache / "runtime" / meta["engine_sha"][:16]; exe = base / "blender.exe"
-            if not exe.is_file() or sha(exe) != meta["engine_sha"]:
-                archive = self.cache / "runtime" / (meta["engine_sha"][:16] + ".zip")
-                self.detail = "临时下载便携内核"
-                self.report("正在下载便携内核，任务结束后自动清理")
-                self.client.download("/api/runtime/file", archive, meta)
-                base.mkdir(parents=True, exist_ok=True)
-                with zipfile.ZipFile(archive) as z:
-                    for entry in z.infolist():
-                        target = (base / entry.filename).resolve()
-                        if not target.is_relative_to(base.resolve()):
-                            raise ValueError("压缩包路径异常")
-                    z.extractall(base)
-                archive.unlink(missing_ok=True)
+            if meta.get('components'):
+                exe = portable.receive(self, meta)
+            else:
+                # Legacy host with one verified archive.
+                archive = self.cache/'legacy.zip'
+                self.client.download('/api/runtime/file',archive,meta)
+                base = self.cache/'runtime'/meta['engine_sha'][:16]
+                delivery.unpack(archive,base)
+                archive.unlink()
+                exe = base/'blender.exe'
             self.blender = exe
         if self._checked_engine != task["engine_sha"]:
             self.detail = "校验渲染内核版本"
@@ -1351,6 +1345,7 @@ class Worker:
         return exe
 
     def _put_frame(self, fid, job, lease, p, dur, done):
+        p = outbox.persist(self, fid, job, lease, p)
         deadline = time.monotonic() + LEASE
         while time.monotonic() < deadline:
             if self._lease_lost.is_set():
@@ -1368,8 +1363,13 @@ class Worker:
                 # The host returns ok only after hash, PNG, dimensions and commit.
                 # Never retry a successful upload due to a local unlink failure.
                 try:
-                    if self.workspace.path and p.resolve().is_relative_to(self.workspace.path):
+                    if self.workspace.path and (p.resolve().is_relative_to(self.workspace.path) or p.parent == self.workspace.root/'Outbox'):
                         p.unlink(missing_ok=True)
+                        if p.parent==self.workspace.root/'Outbox':
+                            try:
+                                p.parent.rmdir()
+                            except OSError:
+                                pass
                         self.report(f"帧 {fid} 主机已保存，已移除本机临时图")
                     else:
                         self.report(f"帧 {fid} 已回传")
@@ -1392,6 +1392,8 @@ class Worker:
                     self.report(f"帧 {fid} 回传失败：{e}")
                     return False
                 self.report(f"回传 {fid} 等待重试：{e}")
+                if self.stop.is_set():
+                    return False
                 self._lease_lost.wait(3)
         return False
 
@@ -1453,6 +1455,9 @@ class Worker:
                               creationflags=NO_WINDOW, cwd=base, env=worker_env(out)) as proc:
             self.proc = proc; t_last = time.time()
             for line in proc.stdout:
+                if line.startswith('DR CURRENT '):
+                    self.current_frame = int(line.split()[-1])
+                    continue
                 if line.startswith("IMAGE "):
                     p = Path(line[6:].strip()); now = time.time(); dur = now - t_last; t_last = now
                     try:
@@ -1579,6 +1584,11 @@ class Worker:
             self.detail = "同步渲染快照"
             if not set(task["assets"]).issubset(ALLOWED_ASSETS):
                 raise ValueError("异常文件名")
+            if self.frames_only and driver != 'frames':
+                why = 'paused'
+                self.stop.set()
+                raise ValueError(delivery.tr('Custom jobs require the full app', '自定义任务需使用完整客户端'))
+            self.current_frame = task['frames'][0][0]
             needed = sum(m["size"] for name, m in task["assets"].items()
                          if not (base / name).is_file())
             size = task.get("size")
@@ -1591,9 +1601,17 @@ class Worker:
                 if self.stop.is_set() or self.stopfile.exists():
                     why = "paused"
                     return
-                self.fetch_asset(job, name, base, meta)
+                try:
+                    self.fetch_asset(job, name, base, meta)
+                except delivery.INTERRUPTED:
+                    why = 'paused'
+                    raise
             try:
                 exe = self.ensure_engine(task)
+            except delivery.INTERRUPTED:
+                # Keep partial components in the shared cache. Rejoin via the normal claim loop.
+                why = 'paused'
+                raise
             except Exception:
                 why = "paused"; self.stop.set(); raise
             if self.stop.is_set() or self.stopfile.exists():
@@ -1620,6 +1638,7 @@ class Worker:
             except Exception:
                 pass
             with self._task_lock:
+                self.current_frame = None
                 self.task = None; self.stopfile = None
                 self.detail = "常驻待命" if self.session else "等待任务"
 
@@ -1638,6 +1657,9 @@ class Worker:
         last_err = ""; last_at = 0.0
         while not self.stop.is_set():
             try:
+                outbox.replay(self)
+                if self.stop.is_set():
+                    break
                 t = self.client.json("/api/claim", self.info(), timeout=10)
                 last_err = ""
                 if t["mode"] == "work":
@@ -1656,6 +1678,7 @@ class Worker:
                         (isinstance(e, (urllib.error.URLError, ConnectionError, TimeoutError)) or "配对码错误" in str(e))):
                     try:
                         self.client = self.reconnect()
+                        self.stop.wait(1)
                         last_err = ""
                         continue
                     except Exception as error:

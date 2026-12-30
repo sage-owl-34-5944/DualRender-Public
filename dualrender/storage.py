@@ -76,6 +76,11 @@ def worker_env(folder):
     for key in ("TMP","TEMP","TMPDIR","LOCALAPPDATA","APPDATA","XDG_CACHE_HOME",
                 "BLENDER_USER_CONFIG","CUDA_CACHE_PATH","OPTIX_CACHE_PATH"):
         env[key]=str(tmp)
+    for name in ('BLENDER_USER_SCRIPTS','BLENDER_USER_EXTENSIONS','BLENDER_USER_DATAFILES'):
+        env[name] = str(tmp/name)
+    for name in list(env):
+        if name.startswith('BLENDER_SYSTEM_'):
+            env.pop(name)
     return env
 
 # One selector per computer. Only the cache subtree is managed by cleanup.

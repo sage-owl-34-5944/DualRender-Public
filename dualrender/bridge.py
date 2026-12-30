@@ -30,6 +30,8 @@ def send(event, *args):
 
 
 def output(*args, **kwargs):
+    if args and args[0]=='DR CURRENT':
+        return send('current',args[1])
     if args and args[0] == 'IMAGE':
         p = Path(args[1]).resolve()
         send('image', p.relative_to(root).as_posix())
