@@ -60,3 +60,5 @@ jobs:
         run: python tests/gui_150.py
       - name: gui_151 deployment controller
         run: python tests/gui_151.py
+      - name: gui_160 workstation
+        run: python tests/gui_160.py

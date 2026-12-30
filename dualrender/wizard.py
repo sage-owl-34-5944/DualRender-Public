@@ -7,9 +7,11 @@ from tkinter import ttk, filedialog, messagebox
 from PIL import Image, ImageTk
 from . import VERSION, scene, core, updates, storage, deploy
 from .delivery import tr, sha
+from . import studio_theme as theme
 from .tasks import background
 
 def attach(app):
+    theme.configure(app)
     def show(path=''):
         if app._role=='worker':
             return
@@ -49,27 +51,27 @@ class Wizard(tk.Toplevel):
         self.deploy_note = tk.StringVar()
         self.deployment = deploy.Deployment(self)
         self.trace = tk.StringVar()
-        head = tk.Frame(self,bg='#14384c',padx=20,pady=13)
+        head = tk.Frame(self,bg=theme.BG,padx=20,pady=13)
         head.pack(fill='x')
         tk.Label(head,text=tr('Render a Blender project','渲染 Blender 项目'),font=('Segoe UI',15,'bold'),
-                 bg='#14384c',fg='white').pack(side='left')
-        ttk.Button(head,text=tr('Professional mode','专业模式'),command=self.pro).pack(side='right')
-        pane = ttk.Frame(self,padding=(20,10))
+                 bg=theme.BG,fg=theme.TEXT).pack(side='left')
+        ttk.Button(head,text=tr('Professional mode','专业模式'),command=self.pro,style='DR.TButton').pack(side='right')
+        pane = ttk.Frame(self,padding=(20,10),style="DR.TFrame")
         pane.pack(fill='both',expand=True)
         def row():
-            r = ttk.Frame(pane)
+            r = ttk.Frame(pane,style="DR.TFrame")
             r.pack(fill='x',pady=4)
             return r
         def label(r,text):
-            ttk.Label(r,text=text).pack(side='left',padx=(0,6))
+            ttk.Label(r,text=text,style="DR.TLabel").pack(side='left',padx=(0,6))
         def entry(r,var,w=9):
-            ttk.Entry(r,textvariable=var,width=w).pack(side='left',padx=(0,8))
+            ttk.Entry(r,style="DR.TEntry",textvariable=var,width=w).pack(side='left',padx=(0,8))
         def button(r,en,zh,fn,main=False):
-            b = ttk.Button(r,text=tr(en,zh),command=fn,style='Accent.TButton' if main else 'TButton')
+            b = ttk.Button(r,text=tr(en,zh),command=fn,style='DRAccent.TButton' if main else 'DR.TButton')
             b.pack(side='left',padx=3)
             return b
         def line(var):
-            ttk.Label(row(),textvariable=var,wraplength=790,justify='left').pack(anchor='w')
+            ttk.Label(row(),style="DR.TLabel",textvariable=var,wraplength=790,justify='left').pack(anchor='w')
         r = row()
         label(r,tr('01   Project','01   工程'))
         entry(r,self.path,54)
@@ -79,48 +81,48 @@ class Wizard(tk.Toplevel):
         label(r,'Blender')
         entry(r,a.blender,54)
         button(r,'Locate','定位',self.locate)
-        ttk.Combobox(r,textvariable=a.device,values=['GPU','CPU'],width=6,state='readonly').pack(side='left',padx=6)
+        ttk.Combobox(r,style="DR.TCombobox",textvariable=a.device,values=['GPU','CPU'],width=6,state='readonly').pack(side='left',padx=6)
         line(self.summary)
         r = row()
         for val,en,zh in [(False,'Timeline','沿用时间轴'),(True,'Still','单图')]:
-            ttk.Radiobutton(r,text=tr(en,zh),variable=self.single,value=val,command=self.toggle).pack(side='left',padx=4)
+            ttk.Radiobutton(r,style="DR.TRadiobutton",text=tr(en,zh),variable=self.single,value=val,command=self.toggle).pack(side='left',padx=4)
         label(r,tr('Frame','帧号'))
         entry(r,self.start)
         label(r,'—')
-        self.last = ttk.Entry(r,textvariable=self.end,width=9)
+        self.last = ttk.Entry(r,style="DR.TEntry",textvariable=self.end,width=9)
         self.last.pack(side='left')
         label(r,tr('   Scale %','   比例 %'))
         entry(r,self.percent,6)
-        self.cameras = ttk.Combobox(r,textvariable=self.camera,width=18,state='disabled')
+        self.cameras = ttk.Combobox(r,style="DR.TCombobox",textvariable=self.camera,width=18,state='disabled')
         self.cameras.pack(side='left')
         r = row()
         label(r,tr('Output','输出位置'))
         entry(r,a.output_root,58)
         button(r,'Folder','更改目录',self.output)
-        ttk.Separator(pane).pack(fill='x',pady=7)
+        ttk.Separator(pane,style="DR.TSeparator").pack(fill='x',pady=7)
         r = row()
         label(r,tr('02   Network','02   网卡'))
-        self.ips = ttk.Combobox(r,textvariable=a.host_ip,width=29,values=a.ip_box.cget('values'),state='readonly')
+        self.ips = ttk.Combobox(r,style="DR.TCombobox",textvariable=a.host_ip,width=29,values=a.ip_box.cget('values'),state='readonly')
         self.ips.pack(side='left')
         button(r,'Refresh','刷新',a._refresh_ips_async)
         button(r,'Start host','启动主机',a.host_start)
         button(r,'Cable help','直连帮助',self.help)
         r = row()
         button(r,'Deploy worker','一键部署副机',self.offer,True)
-        ttk.Entry(r,textvariable=self.url,width=38,state='readonly').pack(side='left',padx=5)
+        ttk.Entry(r,style="DR.TEntry",textvariable=self.url,width=38,state='readonly').pack(side='left',padx=5)
         button(r,'Copy','复制',lambda:self.deployment.copy(self.url))
         button(r,'Revoke','撤销',self.revoke)
         r = row()
         label(r,tr('Backup address','备用地址'))
-        ttk.Entry(r,textvariable=self.backup,width=31,state='readonly').pack(side='left')
+        ttk.Entry(r,style="DR.TEntry",textvariable=self.backup,width=31,state='readonly').pack(side='left')
         button(r,'Copy','复制',lambda:self.deployment.copy(self.backup))
         label(r,tr('Join code','加入码'))
-        ttk.Entry(r,textvariable=self.join_code,width=19,state='readonly').pack(side='left')
+        ttk.Entry(r,style="DR.TEntry",textvariable=self.join_code,width=19,state='readonly').pack(side='left')
         r = row()
         button(r,'Prepare Blender','准备 Blender',self.pack_engine)
         line(self.deploy_note)
         line(self.nodes)
-        ttk.Separator(pane).pack(fill='x',pady=7)
+        ttk.Separator(pane,style="DR.TSeparator").pack(fill='x',pady=7)
         r = row()
         label(r,tr('03   Verify','03   验收'))
         button(r,'Preview frames','首中尾预览',lambda:self.create('preview'))
@@ -129,7 +131,7 @@ class Wizard(tk.Toplevel):
         self.go.state(['disabled'])
         button(r,'Pause / resume','暂停或继续',self.pause_resume)
         button(r,'Results','查看成品',a.open_results)
-        ttk.Checkbutton(row(),variable=self.local,text=tr('Also render on this host (leave off to verify a worker)','主机也接单（验收副机回传时请保持关闭）')).pack(anchor='w')
+        ttk.Checkbutton(row(),style="DR.TCheckbutton",variable=self.local,text=tr('Also render on this host (leave off to verify a worker)','主机也接单（验收副机回传时请保持关闭）')).pack(anchor='w')
         line(self.note)
         line(self.trace)
         self.protocol('WM_DELETE_WINDOW',self.close)
@@ -152,7 +154,8 @@ class Wizard(tk.Toplevel):
     def pro(self):
         if not self.loading:
             self.deployment.cancel()
-            self.app.display_mode(True)
+            if hasattr(self.app,"show_legacy"): self.app.show_legacy()
+            else: self.app.display_mode(True)
             self.destroy()
 
     def toggle(self):

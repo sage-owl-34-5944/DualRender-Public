@@ -7,6 +7,7 @@ import statistics
 import subprocess
 import threading
 import time
+from . import telemetry
 from pathlib import Path
 
 from .storage import worker_env
@@ -74,6 +75,8 @@ class Session:
         self.reader.start()
 
     def _read(self):
+        progress_at=0.0
+        prior_phase=None
         try:
             for raw in self.proc.stdout:
                 line=raw.decode('utf8','replace').strip()
@@ -81,6 +84,11 @@ class Session:
                     self.lines.put(line[6:])
                 else:
                     self.tail.append(line[:260])
+                    progress = telemetry.parse_line(line)
+                    if progress and (progress[0]!=prior_phase or time.monotonic()-progress_at>=.25):
+                        self.lines.put(('progress',progress))
+                        progress_at=time.monotonic()
+                        prior_phase=progress[0]
                     if line.startswith(('DR DEVICE','Traceback','Error:','RuntimeError:','ValueError:')):
                         self.lines.put(('log',line[:350]))
         finally:
@@ -142,8 +150,11 @@ class Session:
                 continue
             if event is None:
                 raise RuntimeError('Blender 提前退出：'+' | '.join(self.tail)[-480:])
-            if isinstance(event,tuple):
-                self.report(event[1])
+            if isinstance(event, tuple):
+                if event[0]=="progress":
+                    w.render_progress.observe(event[1])
+                else:
+                    self.report(event[1])
                 continue
             token,tag,*values=json.loads(event)
             if token!=lease:
@@ -158,6 +169,7 @@ class Session:
                 raise RuntimeError('内核未就绪')
             if tag == 'current':
                 w.current_frame = values[0]
+                w.render_progress.begin(w.current_frame)
                 continue
             if tag=='end':
                 if sending and not sending.result():
@@ -172,6 +184,7 @@ class Session:
                 raise RuntimeError('内核返回未知帧')
             rel=values[0]
             fid=expected[rel]
+            w.render_progress.observe(('write',None,None))
             path=out/rel
             if fid in issued or path.resolve()!=path or not path.is_file():
                 raise RuntimeError('帧路径或序号无效')

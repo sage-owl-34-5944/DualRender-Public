@@ -88,6 +88,7 @@ def download(client, path, p, meta):
         headers['Range'] = f'bytes={start}-'
     req = urllib.request.Request(client.url+path, headers=headers)
     client.transfer = f'↓ {start*100/max(1,size):.0f}%'
+    client.transfer_at = time.monotonic()
     with client.net.open(req,timeout=30) as r:
         if r.status == 200:
             start = 0
@@ -101,6 +102,7 @@ def download(client, path, p, meta):
                     raise ValueError('Unexpected download size')
                 f.write(block)
                 client.transfer = f'↓ {n*100/max(1,size):.0f}%  {(n-start)/2**20/max(.001,time.monotonic()-tick):.1f} MiB/s'
+                client.transfer_at = time.monotonic()
     if n != size:
         raise ConnectionError('Incomplete transfer')
     if sha(tmp) != digest:

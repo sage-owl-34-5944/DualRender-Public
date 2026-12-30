@@ -1,4 +1,4 @@
-# 双机渲染台 DualRender v1.5.1
+# 双机渲染台 DualRender v1.6.0
 
 在可信局域网里，由主机管理 Blender 工程、派发任务、收回 PNG。副机可以从主机下载独立 Worker，首次接单时获取 Blender 组件。两台电脑均需要可写的非 C 盘工作目录。
 
@@ -38,3 +38,13 @@ py -3.12 -m pip install -r requirements-dev.txt
 ```
 
 脚本将生成 `dist` 下的源码 ZIP、Windows ZIP 和 SHA-256 清单。常规 CI 使用临时工作区，另外设置 `DR_BLENDER` 指向测试用 blender.exe 可运行真实小场景测试。完整的双机断线验收步骤见 [验收清单](docs/Acceptance.md)。
+
+
+## v1.6.0（测试版）
+
+- 深色专业工作台；真实已校验画面、总进度和可拖动预览两条时间轴；直接照片播放、A/B 和 1:1 检查。
+- 每台设备显示实际可测采样、引擎阶段、单帧耗时、显存和传输速度；不虚构整帧百分比。
+- 保留原有项目向导、短码部署副机、队列及经典专业控制。
+- 本次为测试版，仍需两台实体电脑及拔线恢复验收。
+
+[Workstation](docs/Workstation.md)

@@ -14,6 +14,7 @@ from pathlib import Path
 from PIL import Image
 
 from . import VERSION, outputs, resident
+from . import telemetry
 from . import delivery, portable, outbox
 from .lan import Pairing
 from .job_queue import JobQueue
@@ -425,6 +426,7 @@ class Coordinator(JobQueue):
             if byid.get(fid) and byid[fid]["status"] == "done":
                 dur = float(ev.get("dur", 0) or 0); owner = str(ev.get("owner", ""))
                 self.done_log.append((float(ev.get("ts", 0)), dur, owner))
+                self._preview_latest = (job, fid)
                 if owner and dur > 0:
                     self._node_durs.setdefault(owner, []).append(dur)
         if frames and all(f["status"] == "done" for f in frames):
@@ -736,13 +738,15 @@ class Coordinator(JobQueue):
                     "engine": s["engine"], "engine_sha": s["engine_sha"],
                     "frames": [[f[k] for k in keys] for f in batch]}
 
-    def heartbeat(self, node, name, detail, job="", lease="", hardware=None):
+    def heartbeat(self, node, name, detail, job="", lease="", hardware=None, progress=None):
         with self.lock:
             self.seen(node, name, detail, hardware); self.reap()
             if not self.state:
                 return {"mode": "none", "valid": False}
             active = job == self.state["job"] and any(f["status"] == "leased" and f["owner"] == node and f["lease"] == lease for f in self.state["frames"])
             if active:
+                valid_fids = {f['id'] for f in self.state['frames'] if f['status']=='leased' and f['owner']==node and f['lease']==lease}
+                self.workers[node]['progress'] = telemetry.checked(progress,valid_fids)
                 until = time.time() + LEASE
                 for f in self.state["frames"]:
                     if f["status"] == "leased" and f["owner"] == node and f["lease"] == lease:
@@ -807,6 +811,7 @@ class Coordinator(JobQueue):
             if self.verified:
                 self.verified.record(fid, p, digest)
             self._journal({"e": "done", "fid": fid, "owner": node, "digest": digest, "dur": round(dval, 2)})
+            self._preview_latest = (s["job"], fid)
             self.done_log.append((now, dval, node))
             if dval > 0:
                 self._node_durs.setdefault(node, []).append(dval)
@@ -1018,6 +1023,10 @@ class Coordinator(JobQueue):
                                   done=sum(1 for f in frames if f["owner"] == node and f["status"] == "done"),
                                   assigned=(f"{min(cur)}–{max(cur)}（{len(cur)}）" if cur else "—"),
                                   avg_sec=(round(sum(durs) / len(durs), 1) if durs else None)))
+            for public in nodes:
+                node = public['node']
+                w = self.workers.get(node,{})
+                public['progress'] = telemetry.visible(w,{f['id'] for f in frames if f['status']=='leased' and f['owner']==node},now)
             mode = s["mode"] if s else "none"
             running = mode == "running"
             active = self.active_seconds + ((now - self.run_since) if (running and self.run_since) else 0.0)
@@ -1159,7 +1168,7 @@ def handler_for(c):
                 if self.path == "/api/claim":
                     return self.js(c.claim(node, name, detail, d.get('hardware')))
                 if self.path == "/api/heartbeat":
-                    return self.js(c.heartbeat(node, name, detail, d.get("job", ""), d.get("lease", ""), d.get("hardware")))
+                    return self.js(c.heartbeat(node, name, detail, d.get("job", ""), d.get("lease", ""), d.get("hardware"), d.get('progress')))
                 if self.path == "/api/release":
                     return self.js(c.release(node, d.get("job", ""), d.get("lease", ""), d.get("why", "error")))
                 self.js({"error": "未知路径"}, 404)
@@ -1236,6 +1245,7 @@ class Client:
         digest = sha(p)
         started = time.monotonic()
         self.transfer = f'↑ #{fid}  0%'
+        self.transfer_at = time.monotonic()
         def chunks():
             n = 0
             with p.open('rb') as stream:
@@ -1243,11 +1253,13 @@ class Client:
                     n += len(block)
                     yield block
                     self.transfer = f'↑ #{fid}  {n*100/size:.0f}%  {n/2**20/max(.001,time.monotonic()-started):.1f} MiB/s'
+                    self.transfer_at = time.monotonic()
         req = urllib.request.Request(self.url + f'/api/frame/{fid}',method='PUT',data=chunks(),headers={
             'Content-Length':str(size),'X-DR-Key':self.key,'X-DR-Node':node,'X-DR-Job':job,
             'X-DR-Lease':lease,'X-DR-SHA256':digest,'X-DR-Dur':str(round(float(dur or 0),2))})
         with self.net.open(req,timeout=120) as r:
             self.transfer = f'↑ #{fid}  100%  {size/2**20/max(.001,time.monotonic()-started):.1f} MiB/s'
+            self.transfer_at = time.monotonic()
             return json.load(r)
 
 
@@ -1260,6 +1272,7 @@ class Worker:
         self.pipeline = False
         self.frames_only = False
         self.current_frame = None
+        self.render_progress = telemetry.FrameProgress()
         self.resident_enabled = True
         self.session = None
         self._legacy_jobs = set()
@@ -1286,7 +1299,7 @@ class Worker:
     def _heartbeat(self):
         task = self.task
         info = task or {}
-        r = self.client.json("/api/heartbeat", {**self.info(), "job": info.get("job", ""), "lease": info.get("lease", "")}, timeout=8)
+        r = self.client.json("/api/heartbeat", {**self.info(), "job": info.get("job", ""), "lease": info.get("lease", ""), "progress": self.render_progress.read(self.client)}, timeout=8)
         with self._task_lock:
             if not task or self.task is not task:
                 return
@@ -1297,9 +1310,16 @@ class Worker:
             if self._lease_lost.is_set() or r.get("mode") == "paused":
                 self.stopfile.touch()
 
+    def hardware_loop(self):
+        from .diagnostics import hardware
+        while not self._finished.wait(10):
+            if self.task:
+                try:self.hardware=hardware(self.hardware.get("driver",""))
+                except Exception:pass
+
     def heartbeat_loop(self):
         # A graceful stop must keep renewing the current lease until release.
-        while not self._finished.wait(5):
+        while not self._finished.wait(2):
             try:
                 self._heartbeat()
             except Exception:
@@ -1458,10 +1478,13 @@ class Worker:
                               creationflags=NO_WINDOW, cwd=base, env=worker_env(out)) as proc:
             self.proc = proc; t_last = time.time()
             for line in proc.stdout:
+                self.render_progress.observe(telemetry.parse_line(line))
                 if line.startswith('DR CURRENT '):
                     self.current_frame = int(line.split()[-1])
+                    self.render_progress.begin(self.current_frame)
                     continue
                 if line.startswith("IMAGE "):
+                    self.render_progress.observe(('transfer',None,None))
                     p = Path(line[6:].strip()); now = time.time(); dur = now - t_last; t_last = now
                     try:
                         if not p.resolve().is_relative_to(out.resolve()) or p.suffix != ".png":
@@ -1509,6 +1532,8 @@ class Worker:
             if self.stop.is_set() or self.stopfile.exists():
                 return "paused"
             # An empty directory prevents a previous command's output being reused.
+            self.current_frame = fid
+            self.render_progress.begin(fid)
             frame_dir = Path(tempfile.mkdtemp(prefix=f"{int(fid):06d}-", dir=out)).resolve()
             target = frame_dir / f"{int(fid):06d}.png"
             cmd = (template.replace("{blender}", str(exe) if exe else "")
@@ -1592,6 +1617,7 @@ class Worker:
                 self.stop.set()
                 raise ValueError(delivery.tr('Custom jobs require the full app', '自定义任务需使用完整客户端'))
             self.current_frame = task['frames'][0][0]
+            self.render_progress.begin(self.current_frame,'setup')
             needed = sum(m["size"] for name, m in task["assets"].items()
                          if not (base / name).is_file())
             size = task.get("size")
@@ -1642,6 +1668,7 @@ class Worker:
                 pass
             with self._task_lock:
                 self.current_frame = None
+                self.render_progress.clear()
                 self.task = None; self.stopfile = None
                 self.detail = "常驻待命" if self.session else "等待任务"
 
@@ -1649,6 +1676,7 @@ class Worker:
         self.workspace.sweep()
         self._batch_loop=True
         threading.Thread(target=self.heartbeat_loop, daemon=True).start()
+        threading.Thread(target=self.hardware_loop, daemon=True).start()
         try:
             self._claim_loop()
         finally:
