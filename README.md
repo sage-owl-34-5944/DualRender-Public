@@ -11,9 +11,9 @@
 | 渠道 | 版本 | Windows x64 |
 | --- | --- | --- |
 | 正式版 | [v1.5.0](https://github.com/sage-owl-34-5944/DualRender-Public/releases/tag/v1.5.0) | [中文版](https://github.com/sage-owl-34-5944/DualRender-Public/releases/download/v1.5.0/DualRender-v1.5.0-Chinese-Public-Windows.zip) · [English](https://github.com/sage-owl-34-5944/DualRender-Public/releases/download/v1.5.0/DualRender-v1.5.0-English-Public-Windows.zip) |
-| 测试版 | [v1.5.1](https://github.com/sage-owl-34-5944/DualRender-Public/releases/tag/v1.5.1) | [中文版](https://github.com/sage-owl-34-5944/DualRender-Public/releases/download/v1.5.1/DualRender-v1.5.1-Chinese-Public-Windows.zip) · [English](https://github.com/sage-owl-34-5944/DualRender-Public/releases/download/v1.5.1/DualRender-v1.5.1-English-Public-Windows.zip) |
+| 测试版 | [v1.6.0](https://github.com/sage-owl-34-5944/DualRender-Public/releases/tag/v1.6.0) | [中文版](https://github.com/sage-owl-34-5944/DualRender-Public/releases/download/v1.6.0/DualRender-v1.6.0-Chinese-Public-Windows.zip) · [English](https://github.com/sage-owl-34-5944/DualRender-Public/releases/download/v1.6.0/DualRender-v1.6.0-English-Public-Windows.zip) |
 
-日常使用建议选择正式版。测试版简化网线直连部署，但尚未完成实体双机验收，请先在独立目录试用。自动更新仅检查正式版本。
+日常使用建议选择正式版。测试版新增专业深色工作台、校验画面、双时间轴及实际设备进度，并保留快捷副机部署。实体双机验收待完成，请在独立目录试用。自动更新仅检查正式版。
 
 ## 核心功能
 
@@ -30,7 +30,7 @@
 3. 副机下载并运行 Worker，核对配对码、确认连接，从主机准备 Blender，再点击接单。
 4. 试渲染一帧，确认主机收到正确画面，然后正式开始。
 
-v1.5.0 正式版使用网卡选择和临时下载链接；v1.5.1 测试版增加自动有线网卡检测、短地址及六位下载码。
+v1.5.0 正式版使用网卡选择和临时下载链接；v1.5.1 测试版增加自动有线网卡检测、短地址及六位下载码。 v1.6.0 测试版保留这些功能并增加审片工作台。
 
 [完整使用指南](docs/Quickstart.md) · [组网说明](docs/组网说明.md) · [MCP 与 CLI](docs/MCP与CLI.md) · [架构与协议](docs/架构与协议.md)
 
@@ -38,6 +38,7 @@ v1.5.0 正式版使用网卡选择和临时下载链接；v1.5.1 测试版增加
 
 | 版本 | 更新内容 |
 | --- | --- |
+| [v1.6.0 测试版](https://github.com/sage-owl-34-5944/DualRender-Public/releases/tag/v1.6.0) | 专业工作台、真实画面播放、A/B、双时间轴、实际采样和传输进度。 |
 | [v1.5.1 测试版](https://github.com/sage-owl-34-5944/DualRender-Public/releases/tag/v1.5.1) | 自动检测有线网卡、简短浏览器地址、六位一次性下载码、已信任副机重连。 |
 | [v1.5.0 正式版](https://github.com/sage-owl-34-5944/DualRender-Public/releases/tag/v1.5.0) | 工程向导、独立 Worker 下载、试帧、非强制更新、缓存/回传恢复、修复 Windows CI。 |
 | [v1.4.0](https://github.com/sage-owl-34-5944/DualRender-Public/releases/tag/v1.4.0) | 中英文便携版、内置逐帧模式 Blender 常驻后台。 |
