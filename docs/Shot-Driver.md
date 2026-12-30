@@ -1,0 +1,3 @@
+# Shot-based camera driver
+
+A shot project binds `film.py`, `shots.json`, `config.json` and the matching Blender scene. The example under `examples/shot-driver` uses three generic camera moves and a Sun light. Each shot lists its duration, lens, lighting and camera/look endpoints; optional control points refine paths. Preview creates one image per shot. Draft and final use their configured FPS and target resolution. Freeze the final scene and validate hashes before preparing a new job. Use an independent preview first; do not modify a snapshot currently being rendered. Resident mode supports built-in frame rendering; custom shot scripts use per-batch Blender launches.

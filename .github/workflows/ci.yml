@@ -1,0 +1,49 @@
+name: tests
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  windows-unittest:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Prepare isolated test directory on a non-system drive
+        shell: powershell
+        run: |
+          $drive = (Get-Item $env:GITHUB_WORKSPACE).PSDrive.Name
+          if ($drive -eq "C") { $drive = "D" }
+          $dir = $drive + ":\dualrender-ci-$($env:GITHUB_RUN_ID)-$($env:GITHUB_RUN_ATTEMPT)"
+          New-Item -ItemType Directory -Path $dir -Force | Out-Null
+          "TEMP=$dir" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          "TMP=$dir" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          "DR_BLENDER=$dir\no-blender.exe" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+      - name: Install dependencies
+        run: python -m pip install --upgrade pip -r requirements-dev.txt
+      - name: Run tests (protocol / lease / cache / template; Blender tests skipped when no Blender)
+        run: python -m unittest discover -s tests -v
+      - name: Network recovery and discovery (mock adapters only)
+        shell: powershell
+        run: ./tests/directlink_mock.ps1
+      - name: GUI smoke test
+        run: python tests/gui_smoke.py
+      - name: "GUI end-to-end (command template: host -> prepare -> run -> requeue -> repeat -> archive -> detail)"
+        run: python tests/gui_e2e.py
+      - name: GUI end-to-end shot driver (skips itself without Blender)
+        run: python tests/gui_e2e_shot.py
+      - name: "GUI link flow (fake script results: setup / restore / close prompt / leftover reminder)"
+        run: python tests/gui_link_flow.py
+      - name: Pair and remember (loopback only)
+        run: python tests/gui_pair.py
+      - name: Queue and history (no renders)
+        run: python tests/gui_queue.py
+      - name: Local rehearsal and CLI / MCP
+        run: |
+          python tests/gui_rehearsal.py
+          python tests/gui_maintenance.py
+          python tests/gui_outputs.py
+          python tests/automation_smoke.py
