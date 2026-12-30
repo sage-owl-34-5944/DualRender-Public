@@ -37,7 +37,9 @@ class SyncTests(unittest.TestCase):
     def test_reject_bad_messages(self):
         denied = core.Client(self.client.url, 'bad')
         for client, data in [(denied, dict(failed='timeout')), (self.client, dict(failed='secret')), (self.client, dict(sha256_ok=True, size_bytes=diagnostics.SIZE, reconnect_ms=0, upload_mib_s=-1, download_mib_s=1))]:
-            with self.assertRaises(RuntimeError):
+            # Windows can reset a denied POST before reading its payload; it must still be rejected.
+            expected = (RuntimeError, ConnectionAbortedError, ConnectionResetError) if client is denied else RuntimeError
+            with self.assertRaises(expected):
                 client.json('/api/check/result', dict(node=self.node, result=data))
         self.assertFalse(self.co.link_tests)
 

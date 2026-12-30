@@ -1,4 +1,4 @@
-# DualRender v1.5.1
+# DualRender v1.6.0
 
 A Windows host manages Blender snapshots, schedules frames and receives verified PNGs. A second PC can download a standalone Worker directly from the host over a trusted LAN. Both computers need a writable data drive other than C.
 
@@ -40,3 +40,13 @@ py -3.12 -m pip install -r requirements-dev.txt
 ```
 
 The build writes the source and Windows ZIPs and their checksums to `dist`. CI uses isolated folders. To include real, small Blender tests in unittest discovery, point `DR_BLENDER` at a test installation. See [physical deployment acceptance](docs/Acceptance.md), [CLI and MCP](docs/CLI-MCP.md) and [networking](docs/Networking.md).
+
+
+## v1.6.0 (preview)
+
+- Dark workstation with verified live frame, dual progress/scrub tracks, direct PNG playback, A/B and 1:1 inspection.
+- Per-device actual sample counts (Cycles when available), measured phases, elapsed time, VRAM and transfer speed. No estimated frame percent.
+- Existing guided setup, short-code worker deployment, queue and classic controls remain available.
+- This is a test release; physical two-PC rendering and cable-loss acceptance are pending.
+
+[Workstation](docs/Workstation.md)

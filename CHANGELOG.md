@@ -1,3 +1,10 @@
+## v1.6.0 (preview)
+
+- Dark workstation with verified live frame, dual progress/scrub tracks, direct PNG playback, A/B and 1:1 inspection.
+- Per-device actual sample counts (Cycles when available), measured phases, elapsed time, VRAM and transfer speed. No estimated frame percent.
+- Existing guided setup, short-code worker deployment, queue and classic controls remain available.
+- This is a test release; physical two-PC rendering and cable-loss acceptance are pending.
+
 # Changelog
 
 ## 1.5.1

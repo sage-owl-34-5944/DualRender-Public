@@ -637,6 +637,7 @@ class App(GuidedUI, DeskUI, LinkUI, tk.Tk):
 
     def destroy(self):
         self.closing = True
+        if hasattr(self, "_studio"): self._studio.close()
         if self.c:
             from .bootstrap import revoke
             revoke(self.c)
@@ -1723,6 +1724,13 @@ def main():
         ctypes.windll.kernel32.SetDllDirectoryW(None)
     if '--self-test' in sys.argv:
         app.withdraw()
+        if '--studio-test' in sys.argv:
+            from . import wizard, studio
+            wizard.attach(app)
+            studio.attach(app)
+            app.choose_role(0)
+            app._studio.show()
+            assert app._studio._shown
         if '--wizard-test' in sys.argv:
             from . import wizard
             wizard.attach(app)
@@ -1744,8 +1752,9 @@ def main():
         finally:
             app.destroy()
         return
-    from . import wizard, updates
+    from . import wizard, updates, studio
     wizard.attach(app)
+    studio.attach(app)
     app.after(650, lambda: updates.check(app))
     app.mainloop()
 if __name__ == '__main__':

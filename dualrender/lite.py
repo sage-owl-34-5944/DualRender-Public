@@ -11,6 +11,8 @@ import tkinter as tk
 from tkinter import ttk, messagebox, filedialog, simpledialog
 from . import VERSION, lan, checks, diagnostics, storage, core
 from .delivery import tr
+from . import studio_theme as theme
+from .studio import phase,duration
 from .tasks import background
 
 def suggested(name):
@@ -32,7 +34,10 @@ class Desktop(tk.Tk):
     def __init__(self):
         super().__init__()
         self.title('DualRender Worker   /   '+VERSION)
-        self.configure(bg='#102e40')
+        self.configure(bg=theme.BG)
+        ttk.Style(self).theme_use('clam')
+        theme.configure(self)
+        theme.dark_title(self)
         self.resizable(False,False)
         self.client = self.worker = self.thread = None
         self.busy = self.quitting = self.leaving = False
@@ -52,28 +57,32 @@ class Desktop(tk.Tk):
         self.device = tk.StringVar(self,value=tr('Checking graphics driver…','检查显卡驱动中…'))
         self.frame = tk.StringVar(self,value='—')
         self.speed = tk.StringVar(self,value='↓ —     ↑ —')
-        tk.Label(self,text='DUALRENDER     /     WORKER      '+VERSION,bg='#102e40',fg='#9ae7cc',
+        tk.Label(self,text='DUALRENDER     /     WORKER      '+VERSION,bg=theme.BG,fg=theme.TEXT,
                  font=('Segoe UI',11,'bold')).pack(anchor='w',padx=22,pady=16)
-        pane = ttk.Frame(self,padding=20)
+        pane = ttk.Frame(self,padding=20,style="DR.TFrame")
         pane.pack(fill='both')
         def line():
-            row = ttk.Frame(pane)
+            row = ttk.Frame(pane,style="DR.TFrame")
             row.pack(fill='x',pady=5)
             return row
         def btn(row,en,zh,fn):
-            ttk.Button(row,text=tr(en,zh),command=fn).pack(side='left',padx=3)
+            ttk.Button(row,text=tr(en,zh),command=fn,style="DR.TButton").pack(side='left',padx=3)
         r = line()
-        ttk.Entry(r,textvariable=self.address,width=34).pack(side='left')
+        ttk.Entry(r,textvariable=self.address,width=34,style="DR.TEntry").pack(side='left')
         btn(r,'Find host','查找主机',self.find)
         btn(r,'Pair / connect','配对或连接',self.pair)
         r = line()
-        ttk.Entry(r,textvariable=self.path,width=45,state='readonly').pack(side='left')
+        ttk.Entry(r,textvariable=self.path,width=45,state='readonly',style='DR.TEntry').pack(side='left')
         btn(r,'Workspace','工作目录',self.folder)
         for var in (self.device,self.status):
-            ttk.Label(line(),textvariable=var,wraplength=490,justify='left').pack(anchor='w')
-        ttk.Separator(pane).pack(fill='x',pady=9)
-        ttk.Label(line(),textvariable=self.frame,font=('Segoe UI',14,'bold'),foreground='#0b715f').pack(anchor='w')
-        ttk.Label(line(),textvariable=self.speed).pack(anchor='w')
+            ttk.Label(line(),textvariable=var,style="DR.TLabel",wraplength=490,justify='left').pack(anchor='w')
+        ttk.Separator(pane,style="DR.TSeparator").pack(fill='x',pady=9)
+        ttk.Label(line(),textvariable=self.frame,font=('Segoe UI',14,'bold'),foreground=theme.ACCENT,style='DR.TLabel').pack(anchor='w')
+        ttk.Label(line(),textvariable=self.speed,style="DR.TLabel").pack(anchor='w')
+        self.phase=tk.StringVar(value="—")
+        ttk.Label(line(),textvariable=self.phase,style="DR.TLabel").pack(anchor="w")
+        self.samplebar=ttk.Progressbar(line(),maximum=100,style="DR.Horizontal.TProgressbar")
+        self.samplebar.pack(fill="x")
         r = line()
         btn(r,'Join / resume','接单或继续',self.join)
         btn(r,'Pause after frame','本帧后暂停',self.pause)
@@ -229,8 +238,15 @@ class Desktop(tk.Tk):
             w = self.worker
             fid = str(w.current_frame) if w.current_frame is not None else '—'
             self.frame.set(tr('Frame  ','当前帧  ')+fid+'    ·    '+w.detail)
-            self.speed.set(getattr(w.client,'transfer','↓ —     ↑ —'))
+            p=w.render_progress.read(w.client)
+            self.speed.set(p.get('transfer') or '↓ —     ↑ —')
+            n,t=p.get('sample'),p.get('total')
+            measured=type(n) is int and type(t) is int and t>0
+            self.samplebar['value']=100*n/t if measured else 0
+            self.phase.set(phase(p.get('phase'))+'  '+duration(p.get('elapsed'))+(f'  {n}/{t} '+tr('samples','采样') if measured else ''))
         else:
+            self.samplebar['value']=0
+            self.phase.set('—')
             if self.quitting:
                 return self.destroy()
             if self.worker:
