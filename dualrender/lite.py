@@ -8,7 +8,7 @@ import socket
 import sys
 import threading
 import tkinter as tk
-from tkinter import ttk, messagebox, filedialog
+from tkinter import ttk, messagebox, filedialog, simpledialog
 from . import VERSION, lan, checks, diagnostics, storage, core
 from .delivery import tr
 from .tasks import background
@@ -18,7 +18,15 @@ def suggested(name):
     return lan.service_url(m[1],m[2]) if m and lan.local_address(m[1]) and len(m[2])<=5 and 1<=int(m[2])<=65535 else ''
 
 def addresses():
-    return [ip for ip in socket.gethostbyname_ex(socket.gethostname())[2] if lan.local_address(ip)]
+    try:
+        import ifaddr
+        ips = [ip.ip for a in ifaddr.get_adapters() for ip in a.ips if isinstance(ip.ip,str)]
+    except Exception:
+        try:
+            ips = socket.gethostbyname_ex(socket.gethostname())[2]
+        except OSError:
+            ips = []
+    return list(dict.fromkeys(ip for ip in ips if lan.local_address(ip) and not ip.startswith('127.')))
 
 class Desktop(tk.Tk):
     def __init__(self):
@@ -75,6 +83,15 @@ class Desktop(tk.Tk):
         self.protocol('WM_DELETE_WINDOW',self.exit)
         background(self,lambda:diagnostics.hardware(checks.display_drivers()),self.gpu)
         self.after(200,self.tick)
+        if '--self-test' not in sys.argv:
+            self.after(350,self.startup_discovery)
+
+    def startup_discovery(self):
+        # Restore only a previously approved device identity. Never auto-join rendering.
+        if self.saved.get('id') and self.saved.get('secret') and self.address.get() in ('',self.saved.get('url','')):
+            self.run(lambda:lan.reconnect(self.saved,addresses(),self.address.get()),self.connected)
+        elif not self.address.get():
+            self.find()
 
     def gpu(self,result,error):
         self.hardware = result or {}
@@ -113,8 +130,14 @@ class Desktop(tk.Tk):
             if not peers:
                 self.status.set(tr('Check Ethernet, firewall and IPv4 subnet. Enter the host URL manually.','检查网线、防火墙和 IPv4 网段，可手填主机地址。'))
             else:
-                self.address.set(peers[0]['url'])
-                self.status.set(' · '.join(p['name']+' '+p['url'] for p in peers))
+                idx = 1
+                if len(peers)>1:
+                    idx = simpledialog.askinteger('DualRender',tr('Choose a host by number:','请选择主机编号：')+'\n'+'\n'.join(
+                        f"{i}. {p['name']} · {p['url']}" for i,p in enumerate(peers,1)),
+                        minvalue=1,maxvalue=len(peers),parent=self)
+                if idx:
+                    self.address.set(peers[idx-1]['url'])
+                    self.status.set(tr('Host found. Confirm pairing.','已找到主机，请确认配对。'))
         self.run(lambda:lan.discover(addresses()),pick)
 
     def forget(self):

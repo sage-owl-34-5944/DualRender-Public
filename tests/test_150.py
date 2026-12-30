@@ -79,20 +79,19 @@ class NewTests(unittest.TestCase):
         f.write_bytes(b'binary')
         a=NS(server=NS(server_address=('169.254.22.11',8765)),c=NS())
         with patch.object(bootstrap,'worker_file',return_value=f):
-            url=bootstrap.enable(a)
-        self.assertTrue(url.startswith('http://169.254.22.11:8765/w/'))
-        h=NS(server=a.server,path=a.c.offer[0],client_address=('169.254.11.22',1),
-             js=lambda data,code:code,send_header=lambda *args:None,send_response=lambda *args:None,
-             end_headers=lambda:None,wfile=io.BytesIO())
-        bootstrap.serve(h,a.c)
-        self.assertEqual(h.wfile.getvalue(),b'binary')
-        for path in ['/w/../worker.exe','/w/%2e%2e',a.c.offer[0]+'/x',a.c.offer[0]+'?q=0']:
-            with patch.object(h,'path',path):
-                self.assertEqual(bootstrap.serve(h,a.c),404)
-        with patch.object(h,'client_address',('8.8.8.8',0)):
-            self.assertEqual(bootstrap.serve(h,a.c),404)
-        with patch.object(bootstrap.time,'monotonic',return_value=a.c.offer[1]+1):
-            self.assertEqual(bootstrap.serve(h,a.c),404)
+            o=bootstrap.enable(a)
+        self.assertEqual(o.url,'http://169.254.22.11:8765')
+        self.assertEqual(len(o.code),6)
+        self.assertEqual(len(o.token),64)
+        self.assertEqual(o.submit('169.254.11.22','invalid',o.code),404)
+        self.assertEqual(o.submit('169.254.11.22',o.token,o.code),200)
+        self.assertFalse(o.take('169.254.11.22'))
+        o.approve(True)
+        self.assertFalse(o.take('169.254.11.23'))
+        with patch.object(bootstrap.time,'monotonic',return_value=o.until+1):
+            self.assertFalse(o.take('169.254.11.22'))
+        self.assertTrue(o.take('169.254.11.22'))
+        self.assertFalse(o.take('169.254.11.22'))
         for ip in ['0.0.0.0','127.0.0.1','8.8.8.8']:
             self.assertFalse(bootstrap.local(ip))
 
@@ -214,23 +213,37 @@ class NewTests(unittest.TestCase):
 
     def test_download_route_requires_exact_token_and_can_be_revoked(self):
         import time
+        import threading
+        from urllib.parse import urlencode
         self.network()
         f=self.root/'test-worker.exe'
         f.write_bytes(b'INERT FILE')
-        self.co.offer=('/w/1234567890abcdef',time.monotonic()+30,f)
+        ip,port='127.0.0.1',int(self.client.url.rsplit(':',1)[1])
+        o=self.co.offer=bootstrap.Offer(ip,port,f)
         with patch.object(bootstrap,'local',return_value=True):
-            for path in ['/w/1234567890abcdef/../secret','/w/bad','/w/%2e%2e']:
+            for path in ['/w/1234567890abcdef/../secret','/w/bad','/w/%2e%2e','/?q=0']:
                 with self.assertRaises(urllib.error.HTTPError) as result:
                     self.client.net.open(self.client.url+path,timeout=3)
-                self.assertEqual(result.exception.code,404)
-            url=self.client.url+self.co.offer[0]
-            with self.client.net.open(url,timeout=3) as response:
+                self.assertIn(result.exception.code,(403,404))
+            with self.client.net.open(self.client.url+'/',timeout=3) as response:
+                self.assertIn(o.token.encode(),response.read())
+            def authorize():
+                until=time.monotonic()+2
+                while o.state!='waiting' and time.monotonic()<until:
+                    time.sleep(.01)
+                o.approve(True)
+            t=threading.Thread(target=authorize,daemon=True); t.start()
+            req=urllib.request.Request(self.client.url+'/join',data=urlencode({'token':o.token,'code':o.code}).encode())
+            with urllib.request.urlopen(req,timeout=3) as response:
                 self.assertEqual(response.read(),f.read_bytes())
                 self.assertIn('attachment',response.headers['Content-Disposition'])
-            self.co.offer=None
+            t.join(3)
             with self.assertRaises(urllib.error.HTTPError) as exc:
-                self.client.net.open(url,timeout=3)
-            self.assertEqual(exc.exception.code,404)
+                urllib.request.urlopen(req,timeout=3)
+            self.assertIn(exc.exception.code,(403,404))
+            bootstrap.revoke(self.co)
+            with self.assertRaises(urllib.error.HTTPError):
+                self.client.net.open(self.client.url+'/',timeout=3)
 
     def test_exclude_private_and_unrelated_runtime_files(self):
         for p in ['blender.shared/user.blend','license/sample.blend','5.3/datafiles/unrelated/data.json',

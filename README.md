@@ -1,4 +1,4 @@
-# DualRender v1.5.0
+# DualRender v1.5.1
 
 A Windows host manages Blender snapshots, schedules frames and receives verified PNGs. A second PC can download a standalone Worker directly from the host over a trusted LAN. Both computers need a writable data drive other than C.
 
@@ -7,8 +7,8 @@ A Windows host manages Blender snapshots, schedules frames and receives verified
 1. Extract the Windows ZIP into a new folder on the host. Keep `_gui`, `_cli` and `DualRender-Worker.exe` beside **DualRender-GUI.exe**. Use `dualrender.exe` for the CLI. Upgrading from 1.4.0 requires this manual step once.
 2. Choose a workspace. To resume an existing job, select its original workspace, start the host and verify its job ID and completed frame count before resuming. Leave the original snapshot and queue intact.
 3. Drop a .blend file on the start window or choose the host role and browse. Check the detected Blender installation, camera, engine, resolution, timeline range, device and output folder. To add a camera in Blender, choose Add → Camera and press Ctrl+Numpad 0 with the camera selected. Save the scene.
-4. Select the physical LAN adapter or connect the two Ethernet ports directly and wait for automatic 169.254.x.x addresses on both PCs. Click **Start host**. Use the address of that adapter, never 127.0.0.1 on another PC.
-5. Click **Worker link · 10 min**. Type the complete HTTP URL, including its random path, in the second PC’s browser. Run the downloaded Worker manually. Its filename supplies the host and port. If renamed, enter the host URL yourself. Request pairing and compare both six-digit codes before approving. Click **Join / resume**. Revoking a link and removing an approved device are separate operations.
+4. Connect the Ethernet cable and click **Deploy worker** in the wizard. The host selects a single usable wired adapter after DHCP/APIPA addressing; multiple or static adapters require confirmation. No network settings are changed. A running LAN host uses its existing bind address.
+5. Open the displayed short local address in the second PC’s browser (use the numeric fallback if .local cannot resolve). Enter the six-digit download code and approve the request on the host. Run the downloaded Worker; its filename pre-fills the host address. Compare the new device pairing code and approve it. Click **Join / resume**. The download request expires after ten minutes or five wrong attempts; device pairing remains separate and a trusted device can reconnect on startup. Use only a trusted link.
 6. Use an unmodified stock installation and select **Prepare Blender** on the host. The host builds and tests isolated components. The worker downloads missing components on its first assignment. For a single-PC job enable host participation and skip packaging.
 7. To verify the second PC, leave host participation off. Click **Test one frame**. Inspect the returned image and the worker name on the host. Click **Image is correct**, then **Start render**. Changes to the settings require another test. You can also request low-resolution first, middle and last frames. Previews, trials and final output have separate job folders.
 

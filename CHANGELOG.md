@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.5.1
+
+- Auto-detect connected wired adapters; wait for DHCP or APIPA without changing settings.
+- Short local browser address with numeric fallback, six-digit download request and host confirmation.
+- Keep device pairing separate; reuse trusted connection on next launch.
+- Never silently install or change the remote adapter.
+
+
 ## 1.5.0
 
 - Check for stable releases asynchronously. Users choose whether to download and switch when idle. Keep the previous folder. Install manually once from 1.4.0.

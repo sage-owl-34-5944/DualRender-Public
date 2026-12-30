@@ -637,6 +637,9 @@ class App(GuidedUI, DeskUI, LinkUI, tk.Tk):
 
     def destroy(self):
         self.closing = True
+        if self.c:
+            from .bootstrap import revoke
+            revoke(self.c)
         if self._control:
             self._control.close()
             self._control = None
