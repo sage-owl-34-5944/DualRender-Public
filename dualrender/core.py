@@ -1094,7 +1094,7 @@ def handler_for(c):
             return delivery.stream(self, p)
 
         def do_GET(self):
-            if self.path.startswith('/w/'):
+            if self.path == '/' or self.path.startswith('/w/'):
                 from .bootstrap import serve
                 return serve(self,c)
             if self.path == "/api/hello":
@@ -1122,6 +1122,9 @@ def handler_for(c):
                 self.js({"error": str(e)}, 400)
 
         def do_POST(self):
+            if self.path == '/join':
+                from .bootstrap import serve
+                return serve(self,c)
             if self.path == "/api/pair":
                 try:
                     n = int(self.headers.get("Content-Length", "0"))

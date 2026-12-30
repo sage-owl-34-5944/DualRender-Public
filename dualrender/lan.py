@@ -205,7 +205,7 @@ class Announcement:
         self.info = ServiceInfo(SERVICE, f"DR-{identity[:12]}.{SERVICE}",
                                 addresses=[socket.inet_aton(ip)], port=port,
                                 properties={"id": identity, "version": VERSION},
-                                server=f"dr-{identity[:12]}.local.")
+                                server=f"dr-{identity[:8]}.local.")
         self.zc = Zeroconf(interfaces=[ip], ip_version=IPVersion.V4Only)
         try:
             self.zc.register_service(self.info, allow_name_change=True)

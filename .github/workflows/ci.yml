@@ -58,3 +58,5 @@ jobs:
         run: python tests/gui_guided.py
       - name: gui_150
         run: python tests/gui_150.py
+      - name: gui_151 deployment controller
+        run: python tests/gui_151.py

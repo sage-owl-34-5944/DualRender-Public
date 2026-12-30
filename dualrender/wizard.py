@@ -5,7 +5,7 @@ import time
 import tkinter as tk
 from tkinter import ttk, filedialog, messagebox
 from PIL import Image, ImageTk
-from . import VERSION, scene, bootstrap, core, updates, storage
+from . import VERSION, scene, core, updates, storage, deploy
 from .delivery import tr, sha
 from .tasks import background
 
@@ -41,9 +41,13 @@ class Wizard(tk.Toplevel):
         self.single = tk.BooleanVar()
         self.local = tk.BooleanVar(value=False)
         self.summary = tk.StringVar(value=tr('Drop a .blend file here or browse.','拖入 .blend 文件，或点击浏览。'))
-        self.note = tk.StringVar(value=tr('Start the host, then open the worker link on the other PC.','先启动主机，再用副机浏览器打开下载链接。'))
+        self.note = tk.StringVar(value=tr('Plug in Ethernet and click Deploy worker.','插好网线，点击一键部署副机。'))
         self.nodes = tk.StringVar()
         self.url = tk.StringVar()
+        self.backup = tk.StringVar()
+        self.join_code = tk.StringVar()
+        self.deploy_note = tk.StringVar()
+        self.deployment = deploy.Deployment(self)
         self.trace = tk.StringVar()
         head = tk.Frame(self,bg='#14384c',padx=20,pady=13)
         head.pack(fill='x')
@@ -102,10 +106,19 @@ class Wizard(tk.Toplevel):
         button(r,'Start host','启动主机',a.host_start)
         button(r,'Cable help','直连帮助',self.help)
         r = row()
-        button(r,'Worker link · 10 min','副机链接 · 10 分钟',self.offer)
-        ttk.Entry(r,textvariable=self.url,width=44,state='readonly').pack(side='left',padx=5)
+        button(r,'Deploy worker','一键部署副机',self.offer,True)
+        ttk.Entry(r,textvariable=self.url,width=38,state='readonly').pack(side='left',padx=5)
+        button(r,'Copy','复制',lambda:self.deployment.copy(self.url))
         button(r,'Revoke','撤销',self.revoke)
+        r = row()
+        label(r,tr('Backup address','备用地址'))
+        ttk.Entry(r,textvariable=self.backup,width=31,state='readonly').pack(side='left')
+        button(r,'Copy','复制',lambda:self.deployment.copy(self.backup))
+        label(r,tr('Join code','加入码'))
+        ttk.Entry(r,textvariable=self.join_code,width=19,state='readonly').pack(side='left')
+        r = row()
         button(r,'Prepare Blender','准备 Blender',self.pack_engine)
+        line(self.deploy_note)
         line(self.nodes)
         ttk.Separator(pane).pack(fill='x',pady=7)
         r = row()
@@ -133,10 +146,12 @@ class Wizard(tk.Toplevel):
 
     def close(self):
         if not self.loading:
+            self.deployment.cancel()
             self.destroy()
 
     def pro(self):
         if not self.loading:
+            self.deployment.cancel()
             self.app.display_mode(True)
             self.destroy()
 
@@ -204,22 +219,14 @@ class Wizard(tk.Toplevel):
 
     def help(self):
         messagebox.showinfo('Ethernet',tr(
-            'Connect both Ethernet ports. Set IPv4 to automatic on both PCs and wait for 169.254.x.x. Select the physical adapter and allow the host port on this trusted link. On a router, turn off guest isolation. If needed, record the current IPv4 values in Windows before choosing two unused addresses in the same subnet. Restore those values after use. Professional mode offers adapter setup and restore.',
-            '网线插好后，在两台电脑的 Windows 网络设置中检查以太网 IPv4，自动获取时等待出现 169.254.x.x。选中对应物理网卡，检查主机端口的防火墙放行。同路由器请检查访客隔离。若需手动指定，先记下两端原设置，再为该网卡设置同网段两个空闲地址，用完恢复。专业模式可配置与还原主机网卡。'),parent=self)
+            'Connect both Ethernet ports and click Deploy worker. Automatic addressing normally works without changes. If no address appears, check IPv4 automatic addressing and allow the host port on this trusted link. On a router, turn off guest isolation. If needed, record the current IPv4 values in Windows before choosing two unused addresses in the same subnet. Restore those values after use. Professional mode offers adapter setup and restore.',
+            '插好网线，点击一键部署副机。通常自动寻址即可，不用修改 IP。若一直没有可用地址，检查两端以太网 IPv4 自动获取以及主机端口的防火墙放行。同路由器请检查访客隔离。若需手动指定，先记下两端原设置，再为该网卡设置同网段两个空闲地址，用完恢复。专业模式可配置与还原主机网卡。'),parent=self)
 
     def offer(self):
-        try:
-            if not self.app.server:
-                raise ValueError(tr('Start the host first','请先启动主机'))
-            self.url.set(bootstrap.enable(self.app))
-            self.note.set(tr('On the worker PC, open this URL, run the download, then pair and join. Compare both six-digit codes.','副机浏览器打开该地址，运行下载的程序，点击配对。核对两端六位码后接单。'))
-        except Exception as exc:
-            self.note.set(str(exc))
+        self.deployment.start()
 
     def revoke(self):
-        if self.app.c:
-            self.app.c.offer = None
-        self.url.set('')
+        self.deployment.cancel()
 
     def pack_engine(self):
         a = self.app
@@ -315,11 +322,6 @@ class Wizard(tk.Toplevel):
             self.nodes.set(a.adapter_note.get()[:140])
         self.go.state(['!disabled' if self.verified==self.signature() else 'disabled'])
         if a.c and not self.loading:
-            offer = getattr(a.c,'offer',None)
-            if not offer or time.monotonic()>=offer[1]:
-                self.url.set('')
-            else:
-                self.url.set(a._host_url+offer[0])
             st = a.c.status()
             active = [w['name']+' · '+w.get('hardware',{}).get('gpu','—') for w in st['workers'] if w['online']]
             self.nodes.set(a._host_url+'   /   '+('   |   '.join(active) or tr('Waiting for workers','等待副机接单')))
@@ -333,4 +335,5 @@ class Wizard(tk.Toplevel):
                     self.review(kind,sig)
             if st['failed']:
                 self.note.set(tr('Failed frames. Open Professional mode for diagnostics and retry.', '存在失败帧，请在专业模式查看详情并重试。'))
+        self.deployment.tick()
         self.after(750,self.tick)
