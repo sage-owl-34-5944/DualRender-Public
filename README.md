@@ -1,42 +1,51 @@
-# DualRender v1.5.0
+# DualRender
 
-A Windows host manages Blender snapshots, schedules frames and receives verified PNGs. A second PC can download a standalone Worker directly from the host over a trusted LAN. Both computers need a writable data drive other than C.
+**Local Blender frame rendering on Windows.**
 
-## First render
+Put an idle PC to work. DualRender uses a trusted wired or wireless LAN to distribute Blender animation frames and collect verified images. The host manages the project and queue; each participating PC renders different frames. No cloud service or shared network drive is required.
 
-1. Extract the Windows ZIP into a new folder on the host. Keep `_gui`, `_cli` and `DualRender-Worker.exe` beside **DualRender-GUI.exe**. Use `dualrender.exe` for the CLI. Upgrading from 1.4.0 requires this manual step once.
-2. Choose a workspace. To resume an existing job, select its original workspace, start the host and verify its job ID and completed frame count before resuming. Leave the original snapshot and queue intact.
-3. Drop a .blend file on the start window or choose the host role and browse. Check the detected Blender installation, camera, engine, resolution, timeline range, device and output folder. To add a camera in Blender, choose Add → Camera and press Ctrl+Numpad 0 with the camera selected. Save the scene.
-4. Select the physical LAN adapter or connect the two Ethernet ports directly and wait for automatic 169.254.x.x addresses on both PCs. Click **Start host**. Use the address of that adapter, never 127.0.0.1 on another PC.
-5. Click **Worker link · 10 min**. Type the complete HTTP URL, including its random path, in the second PC’s browser. Run the downloaded Worker manually. Its filename supplies the host and port. If renamed, enter the host URL yourself. Request pairing and compare both six-digit codes before approving. Click **Join / resume**. Revoking a link and removing an approved device are separate operations.
-6. Use an unmodified stock installation and select **Prepare Blender** on the host. The host builds and tests isolated components. The worker downloads missing components on its first assignment. For a single-PC job enable host participation and skip packaging.
-7. To verify the second PC, leave host participation off. Click **Test one frame**. Inspect the returned image and the worker name on the host. Click **Image is correct**, then **Start render**. Changes to the settings require another test. You can also request low-resolution first, middle and last frames. Previews, trials and final output have separate job folders.
+[简体中文](https://github.com/sage-owl-34-5944/DualRender-Public/tree/zh-CN#readme) · [All releases](https://github.com/sage-owl-34-5944/DualRender-Public/releases) · [Changelog](CHANGELOG.md) · [MIT license](LICENSE)
 
-## Output and recovery
+## Download
 
-- Timeline mode keeps the scene's frame numbers, step, keyframes and camera cuts. Still mode allows a frame and camera override. Final renders retain scene sampling and scale by default. Previews cap scale at 25% and Cycles samples at four. Built-in rendering produces PNG, including alpha and 8/16-bit support. Multilayer EXR, floating-point output and the original movie format are outside this workflow.
-- The wizard expects a self-contained file. Use File → External Data → Find Missing Files and Pack Resources, then save a copy. Bake plug-in effects, simulations, scripted drivers and external caches as needed. Checks cover visible paths and some undefined nodes. They cannot identify every custom plug-in or modification to a built-in file.
-- Pause a worker after its current frame, disconnect or exit. A running worker retries network interruptions. After restarting, reconnect and join the original host. Keep `Cache/Blender-parts` for reusable components and `Cache/Outbox` for unacknowledged results. A stale frame cannot replace a requeued frame or a different worker's lease. Local copies are removed after confirmation.
-- Click **Results** to open the active job's frames. Job records and snapshots remain in the workspace. Run only one host for a workspace.
-- **Professional mode** retains resident Blender, retry and batch settings, queue management, repair, diagnostics, FFmpeg assembly, CLI and MCP. The standalone Worker accepts built-in frames only. Use the full client for trusted film.py and command jobs. These use separate batch processes with the user's permissions.
+| Channel | Release | Windows x64 |
+| --- | --- | --- |
+| Stable | [v1.5.0](https://github.com/sage-owl-34-5944/DualRender-Public/releases/tag/v1.5.0) | [English](https://github.com/sage-owl-34-5944/DualRender-Public/releases/download/v1.5.0/DualRender-v1.5.0-English-Public-Windows.zip) · [中文](https://github.com/sage-owl-34-5944/DualRender-Public/releases/download/v1.5.0/DualRender-v1.5.0-Chinese-Public-Windows.zip) |
+| Preview | [v1.5.1](https://github.com/sage-owl-34-5944/DualRender-Public/releases/tag/v1.5.1) | [English](https://github.com/sage-owl-34-5944/DualRender-Public/releases/download/v1.5.1/DualRender-v1.5.1-English-Public-Windows.zip) · [中文](https://github.com/sage-owl-34-5944/DualRender-Public/releases/download/v1.5.1/DualRender-v1.5.1-Chinese-Public-Windows.zip) |
 
-## If a new PC cannot reach the link
+Use Stable for regular use. Preview introduces easier wired deployment and has not yet completed physical two-PC acceptance. Test with an isolated workspace. The automatic updater checks stable releases only.
 
-Check expiration, adapter selection, subnet, router guest isolation and inbound TCP access for the trusted link on the host (default 8765). The HTTP transport belongs on a trusted network. No remote installation is performed.
+## What it does
 
-If automatic addressing is unavailable on the dedicated cable, record the selected Ethernet adapter's IPv4, DNS, gateway and DHCP settings on both PCs. After checking for conflicts, an example pair is 192.168.50.1 on the host and 192.168.50.2 on the worker, prefix length 24, no gateway or DNS on this link. Restore the recorded values afterwards. The advanced setup tool previews the adapter and asks for confirmation. Use its restore command on computers configured by that tool.
+- **Distribute frames** — render an animation across PCs, with a single host tracking the queue and results.
+- **Deploy a worker** — download the standalone worker from the host on the local network; transfer matching Blender components as needed.
+- **Stay productive** — reuse Blender processes and cached assets for built-in frame jobs, pause after a frame, and recover unacknowledged results after a disconnect.
+- **Respect the source scene** — use the Blender timeline, camera cuts and render settings; inspect dependencies and approve a trial frame before starting.
+- **Keep advanced control** — job history, retry, diagnostics, custom shot scripts in the full client, CLI and MCP.
 
-## Updates and rollback
+## Start a render
 
-The full app checks [official releases](https://github.com/sage-owl-34-5944/DualRender-Public/releases) asynchronously. Offline use remains available. **Update now** downloads the matching stable language package. The updater checks the source, byte count and GitHub SHA-256 digest, then extracts to a sibling folder. A running host or busy client receives a notification only. Reopen when idle for installation. Switching requires confirmation. To roll back, exit the new app and launch the previous folder. Download the matching standalone Worker again from the updated host.
+1. Extract the full Windows ZIP on the host and launch **DualRender-GUI.exe**.
+2. Connect both PCs on a trusted LAN or dedicated Ethernet cable. Select a workspace, open a .blend file and start the host.
+3. On the other PC, download and run the suggested Worker, confirm pairing, and prepare Blender from the host. Click **Join / resume**.
+4. Render one test frame, verify the received image, and start the full frame range.
 
-## Build and test
+In stable v1.5.0, use the existing adapter selection and temporary worker URL. The v1.5.1 preview adds automatic wired-discovery assistance and a short address with a six-digit download code.
 
-Use Windows x64 and Python 3.12. From the source root on a writable non-C drive, run
+[Full setup guide](docs/Quickstart.md) · [Networking and recovery](docs/Networking.md) · [CLI and MCP](docs/CLI-MCP.md) · [Architecture](docs/Architecture.md)
 
-```powershell
-py -3.12 -m pip install -r requirements-dev.txt
-.\scripts\build.bat
-```
+## Release notes
 
-The build writes the source and Windows ZIPs and their checksums to `dist`. CI uses isolated folders. To include real, small Blender tests in unittest discovery, point `DR_BLENDER` at a test installation. See [physical deployment acceptance](docs/Acceptance.md), [CLI and MCP](docs/CLI-MCP.md) and [networking](docs/Networking.md).
+| Version | Changes |
+| --- | --- |
+| [v1.5.1 Preview](https://github.com/sage-owl-34-5944/DualRender-Public/releases/tag/v1.5.1) | Wired adapter detection, shorter browser deployment address, one-time download code and trusted worker reconnect. |
+| [v1.5.0 Stable](https://github.com/sage-owl-34-5944/DualRender-Public/releases/tag/v1.5.0) | Project wizard, worker download, trial rendering, optional updates, cache and upload recovery, corrected Windows CI. |
+| [v1.4.0](https://github.com/sage-owl-34-5944/DualRender-Public/releases/tag/v1.4.0) | Portable bilingual release and resident Blender backend for the built-in workflow. |
+
+Both language editions have Windows automated tests. Physical Ethernet, cable interruption, and GPU combinations still require on-device acceptance; see [the test checklist](docs/Acceptance.md). No unmeasured render-speed claim is made.
+
+## Requirements
+
+Windows x64 · Blender on the host · writable non-system workspaces on both PCs · trusted local network. A new worker does not need a preinstalled Blender runtime. Rendering is distributed by frame, not by splitting a single image between GPUs.
+
+[Build and implementation details](docs/Quickstart.md#build-and-test) · [Report an issue](https://github.com/sage-owl-34-5944/DualRender-Public/issues)
