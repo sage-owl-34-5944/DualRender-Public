@@ -1,40 +1,51 @@
-# 双机渲染台 DualRender v1.5.0
+# DualRender · 双机渲染台
 
-在可信局域网里，由主机管理 Blender 工程、派发任务、收回 PNG。副机可以从主机下载独立 Worker，首次接单时获取 Blender 组件。两台电脑均需要可写的非 C 盘工作目录。
+**在 Windows 局域网内协同渲染 Blender 动画。**
 
-## 第一次运行
+把闲置的电脑变成渲染节点。主机统一管理工程、任务和成品，各计算机分别渲染不同帧，自动回传并校验图片。使用可信局域网或直连网线，不依赖云服务或共享磁盘。
 
-1. 在主机把中文 Windows ZIP 完整解压到新的文件夹。保留 `_gui`、`_cli`、`DualRender-Worker.exe`，启动 **双机渲染台.exe**。命令行入口为 `dualrender.exe`。首次从 v1.4.0 升级需要手动解压。
-2. 在首页选择总目录。续作时选择原有总目录，在主机启动后先核对任务编号和已完成帧数，再点暂停或继续。不要重新准备、重排或归档仍需继续的任务。
-3. 拖入 `.blend`，或选择主机角色后浏览。检查自动识别的 Blender、活动相机、引擎、分辨率、帧范围和输出位置。可改用 CPU。没有相机时，在 Blender 添加相机，选中后按 Ctrl+小键盘 0 设为活动相机并保存。
-4. 同一路由器请选择实际连接的网卡。网线直连时，先插好网线并等待两端获取地址，检查两端以太网 IPv4 是否均为 169.254.x.x。选中主机的以太网地址，点 **启动主机**。不要把 127.0.0.1 发给副机。
-5. 点击 **副机链接 · 10 分钟**。在副机浏览器完整输入带随机路径的 HTTP 地址，下载并手动运行 Worker。文件名中含主机地址和端口，重命名后可以手填。点击配对，核对两端六位码，主机同意后在副机点击 **接单或继续**。撤销下载链接和移除已配对设备是独立操作。
-6. 在主机使用干净的原厂 Blender，点 **准备 Blender**。程序组装组件，在独立目录解包并启动检查。副机首次领取任务时才传输。主机也参与时可勾选主机接单，单机运行无需打包组件。
-7. 验收副机时先关闭主机接单。点击 **试一帧**，核对主机显示的图片和返回节点。画面正确后点击 **确认画面正确**，再点 **正式开始**。更改参数后需要重新试帧。可先生成独立的首中尾预览。试帧、预览、正式任务各自保存。
+[English](https://github.com/sage-owl-34-5944/DualRender-Public/tree/main#readme) · [全部版本](https://github.com/sage-owl-34-5944/DualRender-Public/releases) · [更新日志](CHANGELOG.md) · [MIT 许可证](LICENSE)
 
-## 输出与恢复
+## 下载
 
-- 动画沿用时间轴、关键帧、帧步长和镜头标记。向导使用实际帧号。单图可指定帧和相机。默认不改正式渲染采样或比例。预览比例最多为 25%，Cycles 最多 4 个采样。内置驱动交付 PNG，支持透明通道和 8/16 位。EXR 多层、浮点和视频编码不随工程原格式交付。
-- 普通模式要求工程自包含。用 Blender 的“文件 → 外部数据”查找丢失文件并打包资源，另存副本。依赖插件、脚本驱动、外部缓存或模拟的场景应先烘焙并试帧。程序只检测可见的外部依赖和部分未定义节点，无法推断所有第三方组件。内置文件若经过改装，先换用干净发行目录。
-- 副机可在当前帧后暂停、断开或退出。网络恢复后，运行中的 Worker 会重试。重新启动后先与原主机配对并继续接单。组件缓存位于临时缓存下的 `Blender-parts`，未确认 PNG 位于 `Outbox`。主机确认后清理临时图。任务已切换、帧已被其他节点领取或重新排队时，旧图不会覆盖新结果。请保留未确认的文件。
-- 已完成帧在所选输出目录下独立的任务子目录中，点 **查看成品** 打开。任务、快照和恢复记录保存在任务记录目录。不要用两台主机同时管理一个目录。
-- 完整客户端的 **专业模式** 保留常驻 Blender、批量与重试、任务队列、修复、网络诊断、FFmpeg 合成、CLI 和 MCP。自定义 film.py 与命令模板仅供可信项目并在独立批次进程中运行。独立 Worker 只接内置逐帧任务，脚本和命令任务请使用完整客户端。进程隔离不提供操作系统级沙箱。
+| 渠道 | 版本 | Windows x64 |
+| --- | --- | --- |
+| 正式版 | [v1.5.0](https://github.com/sage-owl-34-5944/DualRender-Public/releases/tag/v1.5.0) | [中文版](https://github.com/sage-owl-34-5944/DualRender-Public/releases/download/v1.5.0/DualRender-v1.5.0-Chinese-Public-Windows.zip) · [English](https://github.com/sage-owl-34-5944/DualRender-Public/releases/download/v1.5.0/DualRender-v1.5.0-English-Public-Windows.zip) |
+| 测试版 | [v1.5.1](https://github.com/sage-owl-34-5944/DualRender-Public/releases/tag/v1.5.1) | [中文版](https://github.com/sage-owl-34-5944/DualRender-Public/releases/download/v1.5.1/DualRender-v1.5.1-Chinese-Public-Windows.zip) · [English](https://github.com/sage-owl-34-5944/DualRender-Public/releases/download/v1.5.1/DualRender-v1.5.1-English-Public-Windows.zip) |
 
-## 副机打不开链接
+日常使用建议选择正式版。测试版简化网线直连部署，但尚未完成实体双机验收，请先在独立目录试用。自动更新仅检查正式版本。
 
-先确认链接仍有效、主机已监听正确物理网卡、两端在同网段。检查访客网络隔离和主机防火墙对该可信链路入站 TCP 端口的设置，默认 8765。HTTP 链路只在可信网络中使用。主机不会远程安装软件或静默改变网卡。
+## 核心功能
 
-两端均无自动地址时，可在 Windows 网络设置中记录所选以太网网卡原有 IPv4、DNS、网关和 DHCP 状态。仅在专用直连线上，确认地址未被其他接口占用后，手工设置主机 192.168.50.1、副机 192.168.50.2，前缀长度 24，网关和 DNS 留空。完成后按原记录恢复。专业模式的组网工具会预览网卡并请求确认，使用该工具配置的电脑可通过“恢复原网络设置”还原。
+- **多机逐帧渲染**：主机管理队列，电脑分别领取不同帧，统一收集并校验成品。
+- **副机部署**：副机通过局域网下载独立 Worker，按需从主机获取匹配的 Blender 组件。
+- **中断恢复**：内置逐帧模式支持 Blender 常驻、缓存复用、当前帧后暂停、断网后的未确认成品恢复。
+- **工程向导**：读取工程时间轴、镜头切换、渲染设置及资源检查，先试一帧再开始正式渲染。
+- **专业控制**：任务历史、失败重试、网络诊断、完整客户端的自定义镜头脚本、CLI 和 MCP。
 
-## 更新、回退和构建
+## 开始渲染
 
-完整客户端启动后后台检查 [官方 Releases](https://github.com/sage-owl-34-5944/DualRender-Public/releases)。网络不可用时仍可使用。只有点“立即更新”才获取同语言正式包。程序检查来源、字节数和 GitHub 提供的 SHA-256，在旧目录旁解包。主机已启动或正在工作时只提醒，需空闲后重新打开客户端。确认切换后启动新版本。旧版目录保留，退出新版本后可从旧目录启动。独立副机重新打开新版主机提供的下载链接获取对应 Worker。
+1. 主机完整解压 Windows ZIP，运行 **双机渲染台.exe**。
+2. 连接可信局域网或直连网线，选择工作目录，导入 .blend 工程并启动主机。
+3. 副机下载并运行 Worker，核对配对码、确认连接，从主机准备 Blender，再点击接单。
+4. 试渲染一帧，确认主机收到正确画面，然后正式开始。
 
-源码使用 Windows x64 和 Python 3.12。在非 C 盘解压，在源码根目录执行以下命令。
+v1.5.0 正式版使用网卡选择和临时下载链接；v1.5.1 测试版增加自动有线网卡检测、短地址及六位下载码。
 
-```powershell
-py -3.12 -m pip install -r requirements-dev.txt
-.\scripts\build.bat
-```
+[完整使用指南](docs/Quickstart.md) · [组网说明](docs/组网说明.md) · [MCP 与 CLI](docs/MCP与CLI.md) · [架构与协议](docs/架构与协议.md)
 
-脚本将生成 `dist` 下的源码 ZIP、Windows ZIP 和 SHA-256 清单。常规 CI 使用临时工作区，另外设置 `DR_BLENDER` 指向测试用 blender.exe 可运行真实小场景测试。完整的双机断线验收步骤见 [验收清单](docs/Acceptance.md)。
+## 近期更新
+
+| 版本 | 更新内容 |
+| --- | --- |
+| [v1.5.1 测试版](https://github.com/sage-owl-34-5944/DualRender-Public/releases/tag/v1.5.1) | 自动检测有线网卡、简短浏览器地址、六位一次性下载码、已信任副机重连。 |
+| [v1.5.0 正式版](https://github.com/sage-owl-34-5944/DualRender-Public/releases/tag/v1.5.0) | 工程向导、独立 Worker 下载、试帧、非强制更新、缓存/回传恢复、修复 Windows CI。 |
+| [v1.4.0](https://github.com/sage-owl-34-5944/DualRender-Public/releases/tag/v1.4.0) | 中英文便携版、内置逐帧模式 Blender 常驻后台。 |
+
+中英文版均有 Windows 自动测试。实体双机直连、真实拔线及不同 GPU 配合仍需实机确认，参见 [验收清单](docs/Acceptance.md)。不宣称未经实测的加速倍率。
+
+## 运行条件
+
+Windows x64 · 主机装有 Blender · 两台电脑有可写的非 C 盘工作目录 · 可信局域网。新副机无需预装 Blender。软件按帧分配任务，不是把一张图片拆成两块交给两张显卡。
+
+[构建与详细说明](docs/Quickstart.md) · [反馈问题](https://github.com/sage-owl-34-5944/DualRender-Public/issues)
