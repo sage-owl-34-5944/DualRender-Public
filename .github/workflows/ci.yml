@@ -4,6 +4,10 @@ on:
   push:
   pull_request:
 
+env:
+  PYTHONUTF8: "1"
+  PYTHONIOENCODING: utf-8
+
 jobs:
   windows-unittest:
     runs-on: windows-latest
@@ -20,6 +24,7 @@ jobs:
           $dir = $drive + ":\dualrender-ci-$($env:GITHUB_RUN_ID)-$($env:GITHUB_RUN_ATTEMPT)"
           New-Item -ItemType Directory -Path $dir -Force | Out-Null
           "TEMP=$dir" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          "LOCALAPPDATA=$dir" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
           "TMP=$dir" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
           "DR_BLENDER=$dir\no-blender.exe" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
       - name: Install dependencies
@@ -41,9 +46,15 @@ jobs:
         run: python tests/gui_pair.py
       - name: Queue and history (no renders)
         run: python tests/gui_queue.py
-      - name: Local rehearsal and CLI / MCP
-        run: |
-          python tests/gui_rehearsal.py
-          python tests/gui_maintenance.py
-          python tests/gui_outputs.py
-          python tests/automation_smoke.py
+      - name: gui_rehearsal
+        run: python tests/gui_rehearsal.py
+      - name: gui_maintenance
+        run: python tests/gui_maintenance.py
+      - name: gui_outputs
+        run: python tests/gui_outputs.py
+      - name: automation_smoke
+        run: python tests/automation_smoke.py
+      - name: gui_guided
+        run: python tests/gui_guided.py
+      - name: gui_150
+        run: python tests/gui_150.py

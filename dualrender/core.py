@@ -12,6 +12,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from PIL import Image
 from . import VERSION, outputs, resident
+from . import delivery, portable, outbox
 from .lan import Pairing
 from .job_queue import JobQueue
 from .workspace import Workspace
@@ -226,7 +227,81 @@ class Journal:
                         continue
         except OSError:
             return
-GENERIC_DRIVER = '\nimport bpy, json, os, sys, time\nfrom pathlib import Path\nq = json.loads(Path(sys.argv[sys.argv.index("--") + 1]).read_text("utf-8-sig"))\nroot = Path(q["root"]).resolve()\nopts = q.get("options") or {}\nsc = bpy.context.scene\nr = sc.render\nif str(opts.get("device", "GPU")).upper() != "CPU":\n    try:\n        cp = bpy.context.preferences.addons["cycles"].preferences\n        picked = False\n        for typ in ("OPTIX", "CUDA", "HIP", "ONEAPI"):\n            try:\n                cp.compute_device_type = typ\n                cp.get_devices()\n                for d in cp.devices:\n                    d.use = (d.type == typ)\n                if any(d.use for d in cp.devices):\n                    picked = True\n                    break\n            except Exception:\n                pass\n        sc.cycles.device = "GPU" if picked else "CPU"\n    except Exception:\n        pass\nelse:\n    sc.cycles.device = "CPU"\nif opts.get("samples"):\n    sc.cycles.samples = int(opts["samples"])\nif opts.get("resolution_percent"):\n    r.resolution_percentage = int(opts["resolution_percent"])\nr.image_settings.file_format = "PNG"\nr.image_settings.color_mode = "RGB"\nr.image_settings.color_depth = "8"\nr.image_settings.compression = 20\nprint("DR DEVICE", r.engine, r.resolution_x, r.resolution_y, r.resolution_percentage, getattr(getattr(sc, "cycles", None), "device", "?"), flush=True)\ntotal = len(q["todo"])\nfor i, (fid, frame) in enumerate(q["todo"], 1):\n    if (Path(__file__).resolve().parent / "STOP").exists():\n        print("DR PAUSED", flush=True)\n        break\n    sc.frame_set(int(frame))\n    dest = root / ("%06d.png" % int(fid))\n    tmp = root / ("%06d.partial.png" % int(fid))\n    r.filepath = str(tmp)\n    res = bpy.ops.render.render(write_still=True)\n    if res != {"FINISHED"} or not tmp.is_file():\n        raise RuntimeError("render failed at frame %s" % frame)\n    os.replace(tmp, dest)\n    print("IMAGE", str(dest), flush=True)\n    print("DR PROGRESS %d / %d" % (i, total), flush=True)\n    if i < total and q.get("wait_for_upload"):\n        ack = root / ("%06d.ack" % int(fid))\n        deadline = time.monotonic() + 780\n        while not ack.exists() and not (Path(__file__).resolve().parent / "STOP").exists():\n            if time.monotonic() >= deadline:\n                raise RuntimeError("Worker acknowledgement timed out")\n            time.sleep(.04)\nelse:\n    print("DR COMPLETE", total, flush=True)\n'
+GENERIC_DRIVER = r'''
+import bpy, json, os, sys, time
+from pathlib import Path
+q = json.loads(Path(sys.argv[sys.argv.index("--") + 1]).read_text("utf-8-sig"))
+root = Path(q["root"]).resolve()
+opts = q.get("options") or {}
+sc = bpy.context.scene
+r = sc.render
+if str(opts.get("device", "GPU")).upper() != "CPU":
+    try:
+        cp = bpy.context.preferences.addons["cycles"].preferences
+        picked = False
+        for typ in ("OPTIX", "CUDA", "HIP", "ONEAPI"):
+            try:
+                cp.compute_device_type = typ
+                cp.get_devices()
+                for d in cp.devices:
+                    d.use = (d.type == typ)
+                if any(d.use for d in cp.devices):
+                    picked = True
+                    break
+            except Exception:
+                pass
+        sc.cycles.device = "GPU" if picked else "CPU"
+    except Exception:
+        pass
+else:
+    sc.cycles.device = "CPU"
+if opts.get("samples"):
+    sc.cycles.samples = int(opts["samples"])
+if opts.get("resolution_percent"):
+    r.resolution_percentage = int(opts["resolution_percent"])
+depth = getattr(r.image_settings,"color_depth","8")
+mode = getattr(r.image_settings,"color_mode","RGB")
+r.image_settings.file_format = "PNG"
+r.image_settings.color_mode = mode if mode in {"BW","RGBA","RGB"} else "RGB"
+r.image_settings.color_depth = "8" if depth=="8" else "16"
+r.image_settings.compression = 20
+print("DR DEVICE", r.engine, r.resolution_x, r.resolution_y, r.resolution_percentage, getattr(getattr(sc, "cycles", None), "device", "?"), flush=True)
+total = len(q["todo"])
+for i, (fid, frame) in enumerate(q["todo"], 1):
+    if (Path(__file__).resolve().parent / "STOP").exists():
+        print("DR PAUSED", flush=True)
+        break
+    if opts.get("camera"):
+        # Only a still override may detach cuts in this disposable scene.
+        for marker in sc.timeline_markers:
+            if marker.camera:
+                marker.camera = None
+    sc.frame_set(int(frame))
+    if opts.get("camera"):
+        cam = sc.objects.get(opts["camera"])
+        if not cam or cam.type != "CAMERA":
+            raise ValueError("Unknown camera")
+        sc.camera = cam
+    print("DR CURRENT", fid, flush=True)
+    dest = root / ("%06d.png" % int(fid))
+    tmp = root / ("%06d.partial.png" % int(fid))
+    r.filepath = str(tmp)
+    res = bpy.ops.render.render(write_still=True)
+    if res != {"FINISHED"} or not tmp.is_file():
+        raise RuntimeError("render failed at frame %s" % frame)
+    os.replace(tmp, dest)
+    print("IMAGE", str(dest), flush=True)
+    print("DR PROGRESS %d / %d" % (i, total), flush=True)
+    if i < total and q.get("wait_for_upload"):
+        ack = root / ("%06d.ack" % int(fid))
+        deadline = time.monotonic() + 780
+        while not ack.exists() and not (Path(__file__).resolve().parent / "STOP").exists():
+            if time.monotonic() >= deadline:
+                raise RuntimeError("Worker acknowledgement timed out")
+            time.sleep(.04)
+else:
+    print("DR COMPLETE", total, flush=True)
+'''
 
 class Coordinator(JobQueue):
 
@@ -634,7 +709,7 @@ class Coordinator(JobQueue):
                 changed[str(f['id'])] = f['tries']
             self._journal({'e': 'tries', 'n': changed})
             keys = ('id', 'j', 'k', 'n') if s['layout'] == 'shot' else ('id', 'frame')
-            return {'mode': 'work', 'job': s['job'], 'lease': lease, 'driver': s['driver'], 'layout': s['layout'], 'profile': s.get('profile', ''), 'assets': s['assets'], 'size': s['size'], 'engine': s['engine'], 'engine_sha': s['engine_sha'], 'frames': [[f[k] for k in keys] for f in batch]}
+            return {'mode': 'work', 'epoch': outbox.epoch(self), 'job': s['job'], 'lease': lease, 'driver': s['driver'], 'layout': s['layout'], 'profile': s.get('profile', ''), 'assets': s['assets'], 'size': s['size'], 'engine': s['engine'], 'engine_sha': s['engine_sha'], 'frames': [[f[k] for k in keys] for f in batch]}
 
     def heartbeat(self, node, name, detail, job='', lease='', hardware=None):
         with self.lock:
@@ -814,6 +889,7 @@ class Coordinator(JobQueue):
             hist = outputs.base(self.root, s) / 'history'
             hist.mkdir(parents=True, exist_ok=True)
             ts = time.strftime('%Y%m%d-%H%M%S') + '-' + uuid.uuid4().hex[:6]
+            outbox.rotate(self)
             for f in targets:
                 if f['status'] == 'done':
                     p = self.images(f['id'])
@@ -946,30 +1022,7 @@ class Coordinator(JobQueue):
             return dict(viewers=list(self.viewers), link_tests=tests, link_test=tests[0] if tests else None, smart=self.smart, host_hardware=self.hardware, queued=len(self.order), queue_running=self.queue_running, job=s['job'] if s else '', mode=mode, driver=s['driver'] if s else '', title=s.get('title', '') if s else '', profile=s.get('profile', '') if s else '', total=len(frames), done=done, pending=pending, leased=leased, failed=failed, workers=nodes, failed_frames=failed_list, results=str(outputs.frames(self.root, s)) if s else '', runtime=(self.root / 'runtime.json').is_file(), fps=s.get('fps', 0) if s else 0, size=s.get('size') if s else None, rate=round(rate, 4), eta=round(eta, 1) if eta else None, active_seconds=round(active, 1))
 
     def runtime_pack(self, exe):
-        exe = Path(exe).resolve()
-        if not exe.is_file() or exe.name.lower() != 'blender.exe':
-            raise ValueError('Please select the portable blender.exe')
-        base = exe.parent
-        dest = self.root / 'blender-runtime.zip'
-        tmp = self.root / 'blender-runtime.building.zip'
-        if self.root.is_relative_to(base):
-            raise ValueError('Host data directory cannot be located in the Blender program directory')
-        with zipfile.ZipFile(tmp, 'w', zipfile.ZIP_DEFLATED, compresslevel=1, allowZip64=True) as z:
-            version_dirs = [x for x in base.iterdir() if x.is_dir() and re.fullmatch('\\d+\\.\\d+', x.name)]
-            if not version_dirs:
-                raise ValueError('Not a complete portable Blender running directory')
-            dirs = version_dirs + [d for d in (base / 'blender.shared', base / 'blender.crt', base / 'license') if d.is_dir()]
-            root_names = {'blender.exe', 'blender-launcher.exe', 'blender_cpu_check.dll', 'BlendThumb.dll', 'cycles_kernel_oneapi_aot.dll', 'python3.dll', 'ucrtbase.dll', 'copyright.txt', 'readme.html', 'oculus.json'}
-            for f in base.iterdir():
-                if f.is_file() and (f.name in root_names or re.fullmatch('python\\d+\\.dll', f.name)):
-                    z.write(f, f.name)
-            for directory in dirs:
-                for f in directory.rglob('*'):
-                    if f.is_file() and (not f.is_symlink()) and (f.suffix.lower() not in ('.blend', '.blend1', '.pdb', '.lib')):
-                        z.write(f, f.relative_to(base))
-        os.replace(tmp, dest)
-        atomic_json(self.root / 'runtime.json', {'size': dest.stat().st_size, 'sha': sha(dest), 'engine': version(exe), 'engine_sha': sha(exe)})
-        return dest
+        return portable.pack(self, exe)
 
     def runtime_info(self):
         try:
@@ -1002,16 +1055,12 @@ def handler_for(c):
             return True
 
         def stream(self, p):
-            if not p.is_file():
-                return self.js({'error': 'File does not exist'}, 404)
-            self.send_response(200)
-            self.send_header('Content-Length', str(p.stat().st_size))
-            self.send_header('Content-Type', 'application/octet-stream')
-            self.end_headers()
-            with p.open('rb') as f:
-                shutil.copyfileobj(f, self.wfile, 1024 * 1024)
+            return delivery.stream(self, p)
 
         def do_GET(self):
+            if self.path.startswith('/w/'):
+                from .bootstrap import serve
+                return serve(self,c)
             if self.path == '/api/hello':
                 return self.js(c.pairing.hello())
             if not self.auth():
@@ -1024,8 +1073,9 @@ def handler_for(c):
                     return self.js(c.status())
                 if self.path == '/api/runtime':
                     return self.js(c.runtime_info() or {})
-                if self.path == '/api/runtime/file':
-                    return self.stream(c.root / 'blender-runtime.zip')
+                match = re.fullmatch('/api/component/([0-9a-f]{64})',self.path)
+                if match and any(x['sha']==match[1] for x in (c.runtime_info() or {}).get('components',[])):
+                    return self.stream(c.root/'components'/(match[1]+'.zip'))
                 m = re.fullmatch('/api/asset/([a-f0-9]{16})/(model\\.blend|film\\.py|config\\.json|shots\\.json|job\\.json)', self.path)
                 if m and c.state and (m[1] == c.state['job']):
                     return self.stream(c.jobdir() / 'assets' / m[2])
@@ -1065,6 +1115,8 @@ def handler_for(c):
                 if self.path == '/api/check/result':
                     c.save_test(node, d.get('result'))
                     return self.js({'saved': True})
+                if self.path == '/api/resume':
+                    return self.js(outbox.reserve(c,node,d))
                 if self.path == '/api/claim':
                     return self.js(c.claim(node, name, detail, d.get('hardware')))
                 if self.path == '/api/heartbeat':
@@ -1082,7 +1134,7 @@ def handler_for(c):
                 if self.path == '/api/check/file':
                     from .diagnostics import receive_test
                     return receive_test(self)
-                m = re.fullmatch('/api/frame/([0-9]+)', self.path)
+                m = re.fullmatch('/api/frame/(-?[0-9]+)', self.path)
                 if not m:
                     return self.js({'error': 'Unknown path'}, 404)
                 n = int(self.headers.get('Content-Length', '0'))
@@ -1133,23 +1185,27 @@ class Client:
             raise RuntimeError(msg) from e
 
     def download(self, path, p, meta):
-        p = Path(p)
-        p.parent.mkdir(parents=True, exist_ok=True)
-        if p.is_file() and p.stat().st_size == meta['size'] and (sha(p) == meta['sha']):
-            return
-        tmp = p.with_suffix(p.suffix + '.part')
-        req = urllib.request.Request(self.url + path, headers={'X-DR-Key': self.key})
-        with self.net.open(req, timeout=120) as r, tmp.open('wb') as f:
-            shutil.copyfileobj(r, f, 1024 * 1024)
-        if tmp.stat().st_size != meta['size'] or sha(tmp) != meta['sha']:
-            tmp.unlink(missing_ok=True)
-            raise RuntimeError('The host name cannot be resolved. Check its IPv4 address.')
-        os.replace(tmp, p)
+        return delivery.download(self, path, p, meta)
 
     def put(self, fid, node, job, lease, p, dur=0):
-        b = p.read_bytes()
-        req = urllib.request.Request(self.url + f'/api/frame/{fid}', method='PUT', data=b, headers={'X-DR-Key': self.key, 'X-DR-Node': node, 'X-DR-Job': job, 'X-DR-Lease': lease, 'X-DR-SHA256': hashlib.sha256(b).hexdigest(), 'X-DR-Dur': str(round(float(dur or 0), 2))})
-        with self.net.open(req, timeout=120) as r:
+        size = p.stat().st_size
+        if not 0 < size <= MAX_IMAGE:
+            raise ValueError(delivery.tr('PNG exceeds the transfer limit','PNG 超过传输上限'))
+        digest = sha(p)
+        started = time.monotonic()
+        self.transfer = f'↑ #{fid}  0%'
+        def chunks():
+            n = 0
+            with p.open('rb') as stream:
+                while block := stream.read(512*1024):
+                    n += len(block)
+                    yield block
+                    self.transfer = f'↑ #{fid}  {n*100/size:.0f}%  {n/2**20/max(.001,time.monotonic()-started):.1f} MiB/s'
+        req = urllib.request.Request(self.url + f'/api/frame/{fid}',method='PUT',data=chunks(),headers={
+            'Content-Length':str(size),'X-DR-Key':self.key,'X-DR-Node':node,'X-DR-Job':job,
+            'X-DR-Lease':lease,'X-DR-SHA256':digest,'X-DR-Dur':str(round(float(dur or 0),2))})
+        with self.net.open(req,timeout=120) as r:
+            self.transfer = f'↑ #{fid}  100%  {size/2**20/max(.001,time.monotonic()-started):.1f} MiB/s'
             return json.load(r)
 
 class Worker:
@@ -1159,6 +1215,9 @@ class Worker:
         self.workspace = Workspace(cache, report)
         self.cache = self.workspace.root
         self._batch_loop = False
+        self.pipeline = False
+        self.frames_only = False
+        self.current_frame = None
         self.resident_enabled = True
         self.session = None
         self._legacy_jobs = set()
@@ -1217,7 +1276,7 @@ class Worker:
         if target.is_symlink() or target.resolve().parent != base:
             raise ValueError('Temporary file location anomaly')
         stamp = base / (name + '.ok')
-        if target.is_file() and target.stat().st_size == meta['size'] and stamp.is_file() and (stamp.read_text('ascii').strip() == meta['sha']):
+        if target.is_file() and sha(target)==meta['sha'] and target.stat().st_size == meta['size'] and stamp.is_file() and (stamp.read_text('ascii').strip() == meta['sha']):
             return
         self.client.download(f'/api/asset/{job}/{name}', target, meta)
         stamp.write_text(meta['sha'], 'ascii')
@@ -1232,21 +1291,16 @@ class Worker:
                 raise RuntimeError('No match for this machine, Blender; please click " Pack up and carry the kernel" first, or select the existing blender.exe on this machine')
             if not re.fullmatch('[a-fA-F0-9]{64}', str(meta['engine_sha'])):
                 raise ValueError('kernel marking invalid.')
-            base = self.cache / 'runtime' / meta['engine_sha'][:16]
-            exe = base / 'blender.exe'
-            if not exe.is_file() or sha(exe) != meta['engine_sha']:
-                archive = self.cache / 'runtime' / (meta['engine_sha'][:16] + '.zip')
-                self.detail = 'temporary download of portable cores'
-                self.report('Downloading portable kernels, self-cleaning after mission.')
-                self.client.download('/api/runtime/file', archive, meta)
-                base.mkdir(parents=True, exist_ok=True)
-                with zipfile.ZipFile(archive) as z:
-                    for entry in z.infolist():
-                        target = (base / entry.filename).resolve()
-                        if not target.is_relative_to(base.resolve()):
-                            raise ValueError('The compression package path is abnormal.')
-                    z.extractall(base)
-                archive.unlink(missing_ok=True)
+            if meta.get('components'):
+                exe = portable.receive(self, meta)
+            else:
+                # Legacy host with one verified archive.
+                archive = self.cache/'legacy.zip'
+                self.client.download('/api/runtime/file',archive,meta)
+                base = self.cache/'runtime'/meta['engine_sha'][:16]
+                delivery.unpack(archive,base)
+                archive.unlink()
+                exe = base/'blender.exe'
             self.blender = exe
         if self._checked_engine != task['engine_sha']:
             self.detail = 'Verify Render kernel Version'
@@ -1256,6 +1310,7 @@ class Worker:
         return exe
 
     def _put_frame(self, fid, job, lease, p, dur, done):
+        p = outbox.persist(self, fid, job, lease, p)
         deadline = time.monotonic() + LEASE
         while time.monotonic() < deadline:
             if self._lease_lost.is_set():
@@ -1271,8 +1326,13 @@ class Worker:
                     self.stopfile.touch()
                 done.add(fid)
                 try:
-                    if self.workspace.path and p.resolve().is_relative_to(self.workspace.path):
+                    if self.workspace.path and (p.resolve().is_relative_to(self.workspace.path) or p.parent == self.workspace.root/'Outbox'):
                         p.unlink(missing_ok=True)
+                        if p.parent==self.workspace.root/'Outbox':
+                            try:
+                                p.parent.rmdir()
+                            except OSError:
+                                pass
                         self.report(f'frames {fid} verified by host; removed local temporary image')
                     else:
                         self.report(f'frames {fid} Replyed')
@@ -1295,6 +1355,8 @@ class Worker:
                     self.report(f'frames {fid} Synchronising "%s":{e}')
                     return False
                 self.report(f'Back to {fid} Waiting for retrying:{e}')
+                if self.stop.is_set():
+                    return False
                 self._lease_lost.wait(3)
         return False
 
@@ -1353,6 +1415,9 @@ class Worker:
             self.proc = proc
             t_last = time.time()
             for line in proc.stdout:
+                if line.startswith('DR CURRENT '):
+                    self.current_frame = int(line.split()[-1])
+                    continue
                 if line.startswith('IMAGE '):
                     p = Path(line[6:].strip())
                     now = time.time()
@@ -1486,6 +1551,11 @@ class Worker:
             self.detail = 'Synchronize Snapshot'
             if not set(task['assets']).issubset(ALLOWED_ASSETS):
                 raise ValueError('Abnormal File Name')
+            if self.frames_only and driver != 'frames':
+                why = 'paused'
+                self.stop.set()
+                raise ValueError(delivery.tr('Custom jobs require the full app', '自定义任务需使用完整客户端'))
+            self.current_frame = task['frames'][0][0]
             needed = sum((m['size'] for name, m in task['assets'].items() if not (base / name).is_file()))
             size = task.get('size')
             per_frame = size[0] * size[1] * 3.02 + 2048 if size else 8388608
@@ -1497,9 +1567,17 @@ class Worker:
                 if self.stop.is_set() or self.stopfile.exists():
                     why = 'paused'
                     return
-                self.fetch_asset(job, name, base, meta)
+                try:
+                    self.fetch_asset(job, name, base, meta)
+                except delivery.INTERRUPTED:
+                    why = 'paused'
+                    raise
             try:
                 exe = self.ensure_engine(task)
+            except delivery.INTERRUPTED:
+                # Keep partial components in the shared cache. Rejoin via the normal claim loop.
+                why = 'paused'
+                raise
             except Exception:
                 why = 'paused'
                 self.stop.set()
@@ -1528,6 +1606,7 @@ class Worker:
             except Exception:
                 pass
             with self._task_lock:
+                self.current_frame = None
                 self.task = None
                 self.stopfile = None
                 self.detail = 'Blender ready' if self.session else 'Waiting for work'
@@ -1548,6 +1627,9 @@ class Worker:
         last_at = 0.0
         while not self.stop.is_set():
             try:
+                outbox.replay(self)
+                if self.stop.is_set():
+                    break
                 t = self.client.json('/api/claim', self.info(), timeout=10)
                 last_err = ''
                 if t['mode'] == 'work':
@@ -1565,6 +1647,7 @@ class Worker:
                 if self.reconnect and (not self.stop.is_set()) and (isinstance(e, (urllib.error.URLError, ConnectionError, TimeoutError)) or 'Pair Error' in str(e)):
                     try:
                         self.client = self.reconnect()
+                        self.stop.wait(1)
                         last_err = ''
                         continue
                     except Exception as error:

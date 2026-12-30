@@ -32,7 +32,7 @@ def list_local_ips():
     """[(ip, webcard name, whether or not the physical card]: an IPv4 of a connected card, a physical card fronted, a virtual card back-listed; failed to return hostname resolution."""
     out = []
     try:
-        ps = "[Console]::OutputEncoding=[Text.Encoding]::UTF8; Get-NetAdapter -ErrorAction SilentlyContinue | Where-Object { $_.Status -eq 'Up' } | ForEach-Object { $a=$_; $p=if($a.HardwareInterface){'1'}else{'0'}; Get-NetIPAddress -InterfaceIndex $a.ifIndex -AddressFamily IPv4 -ErrorAction SilentlyContinue | Where-Object { $_.IPAddress -notlike '127.*' -and $_.IPAddress -notlike '169.254.*' } | ForEach-Object { '{0}|{1}|{2}' -f $_.IPAddress,$a.Name,$p } }"
+        ps = "[Console]::OutputEncoding=[Text.Encoding]::UTF8; Get-NetAdapter -ErrorAction SilentlyContinue | Where-Object { $_.Status -eq 'Up' } | ForEach-Object { $a=$_; $p=if($a.HardwareInterface){'1'}else{'0'}; Get-NetIPAddress -InterfaceIndex $a.ifIndex -AddressFamily IPv4 -ErrorAction SilentlyContinue | Where-Object { $_.IPAddress -notlike '127.*' } | ForEach-Object { '{0}|{1}|{2}' -f $_.IPAddress,$a.Name,$p } }"
         r = subprocess.run(['powershell.exe', '-NoProfile', '-Command', ps], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, creationflags=NO_WINDOW, timeout=8, encoding='utf-8', errors='replace')
         for line in (r.stdout or '').splitlines():
             parts = line.strip().split('|')
@@ -45,7 +45,7 @@ def list_local_ips():
         try:
             for x in socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET):
                 ip = x[4][0]
-                if not ip.startswith(('127.', '169.254.')):
+                if not ip.startswith('127.'):
                     out.append((ip, '', True))
         except OSError:
             pass
@@ -349,7 +349,7 @@ class App(GuidedUI, DeskUI, LinkUI, tk.Tk):
 
     def __init__(self):
         super().__init__()
-        self.title(f'{APP} V{VERSION} :: Double-wire off-line rendering')
+        self.title(f'{APP} V{VERSION} :: Local network rendering')
         height = min(940, self.winfo_screenheight() - 78)
         width = min(1400, self.winfo_screenwidth() - 35)
         self.geometry(f'{width}x{height}')
@@ -415,6 +415,8 @@ class App(GuidedUI, DeskUI, LinkUI, tk.Tk):
         self.model = sv('model', '')
         self.engine = sv('engine', '')
         self.blender = sv('blender', checks.find_blender())
+        if not Path(self.blender.get()).is_file():
+            self.blender.set(checks.find_blender())
         self.blender.trace_add('write', self._sync_blender)
         self.ffmpeg = sv('ffmpeg', '')
         self.profile = sv('profile', 'draft')
@@ -1286,7 +1288,7 @@ class App(GuidedUI, DeskUI, LinkUI, tk.Tk):
             self.need_host()
             if mode == 'running' and (not self.c.state):
                 raise ValueError('Please have some "check and prepare."')
-            if mode == 'running' and (not messagebox.askyesno('Start rendering', f'''About to send the current task"{self.c.state.get('title', '')}@sambek: #Feb14 #Feb14 #Feb14\nOnly the computer that has been involved will take over.\n\nConfirm starting rendering?''', default='no')):
+            if mode == 'running' and (not messagebox.askyesno('Start rendering', f'''About to send the current task"{self.c.state.get('title', '')}"\nOnly participating computers will claim frames.\n\nConfirm starting rendering?''', default='no')):
                 return
             self.c.mode(mode)
             self.show_status(self.c.status())
@@ -1406,7 +1408,7 @@ class App(GuidedUI, DeskUI, LinkUI, tk.Tk):
         exe = self.blender.get().strip()
         if not exe or not Path(exe).is_file():
             return messagebox.showerror('Error', 'Please select the portable Blender.exe')
-        if not messagebox.askyesno('Package portable Blender', 'Compress the selected portable Blender running file to the host data directory (approximately 400+MB for about a minute or two). The secondaryr automatically downloads and validates the first job; do not change the system settings?'):
+        if not messagebox.askyesno('Package portable Blender', 'Confirm this is a stock Blender installation with no custom changes. Package and verify the runtime for paired workers?'):
             return
         self.run_bg(lambda: self.report('Generated ' + str(self.c.runtime_pack(exe))))
 
@@ -1718,6 +1720,12 @@ def main():
         ctypes.windll.kernel32.SetDllDirectoryW(None)
     if '--self-test' in sys.argv:
         app.withdraw()
+        if '--wizard-test' in sys.argv:
+            from . import wizard
+            wizard.attach(app)
+            app.open_wizard()
+            app._wizard.withdraw()
+            assert app._wizard.go.instate(['disabled'])
         app.update_idletasks()
         app.update()
         try:
@@ -1733,6 +1741,9 @@ def main():
         finally:
             app.destroy()
         return
+    from . import wizard, updates
+    wizard.attach(app)
+    app.after(650, lambda: updates.check(app))
     app.mainloop()
 if __name__ == '__main__':
     main()

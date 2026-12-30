@@ -1,48 +1,42 @@
-# DualRender v1.4.0 — English Edition
+# DualRender v1.5.0
 
-DualRender is a Windows rendering queue for Blender on a trusted local network. One host stores project snapshots and collects verified frames; one or more workers render assigned frames. Internet access is not required once the computers, runtime and project are ready.
+A Windows host manages Blender snapshots, schedules frames and receives verified PNGs. A second PC can download a standalone Worker directly from the host over a trusted LAN. Both computers need a writable data drive other than C.
 
-## Features
+## First render
 
-- Single-PC and multi-PC rendering, LAN discovery, confirmed pairing and optional direct Ethernet setup.
-- Standard Blender animation frames, shot scripts (`film.py`, `shots.json`, `config.json`) and explicit command templates.
-- Paused job preparation, immutable model/script snapshots, adaptive batches, queue history, per-frame verification and restart/resume.
-- Resident Blender: compatible built-in frame-rendering batches reuse the loaded scene and Cycles cache. Custom shot scripts and command templates use ordinary per-batch mode. Exceptions return unfinished frames for reassignment; a supported single-NVIDIA-GPU memory check may trigger a reload.
-- Frame verification, targeted repair jobs, retry, preview and new render variants; optional FFmpeg assembly of complete consecutive frames.
-- Read-only diagnostics, local simulation, CLI and stdio MCP interface. Starting a render still requires user action in the GUI.
+1. Extract the Windows ZIP into a new folder on the host. Keep `_gui`, `_cli` and `DualRender-Worker.exe` beside **DualRender-GUI.exe**. Use `dualrender.exe` for the CLI. Upgrading from 1.4.0 requires this manual step once.
+2. Choose a workspace. To resume an existing job, select its original workspace, start the host and verify its job ID and completed frame count before resuming. Leave the original snapshot and queue intact.
+3. Drop a .blend file on the start window or choose the host role and browse. Check the detected Blender installation, camera, engine, resolution, timeline range, device and output folder. To add a camera in Blender, choose Add → Camera and press Ctrl+Numpad 0 with the camera selected. Save the scene.
+4. Select the physical LAN adapter or connect the two Ethernet ports directly and wait for automatic 169.254.x.x addresses on both PCs. Click **Start host**. Use the address of that adapter, never 127.0.0.1 on another PC.
+5. Click **Worker link · 10 min**. Type the complete HTTP URL, including its random path, in the second PC’s browser. Run the downloaded Worker manually. Its filename supplies the host and port. If renamed, enter the host URL yourself. Request pairing and compare both six-digit codes before approving. Click **Join / resume**. Revoking a link and removing an approved device are separate operations.
+6. Use an unmodified stock installation and select **Prepare Blender** on the host. The host builds and tests isolated components. The worker downloads missing components on its first assignment. For a single-PC job enable host participation and skip packaging.
+7. To verify the second PC, leave host participation off. Click **Test one frame**. Inspect the returned image and the worker name on the host. Click **Image is correct**, then **Start render**. Changes to the settings require another test. You can also request low-resolution first, middle and last frames. Previews, trials and final output have separate job folders.
 
-## Quick start (Windows)
+## Output and recovery
 
-1. Extract the complete English release onto a writable non-C drive. Keep both `_gui` and `_cli` directories. Run **DualRender-GUI.exe**; `dualrender.exe` is the separate CLI.
-2. Choose a workspace. New workspaces contain `Cache`, `Results`, and `Task Records`. The program keeps configuration separately under `DualRender Data` on a data drive. An existing Chinese-edition workspace can be recognized if all three original folders already exist; do not run two hosts against the same workspace.
-3. On the host, choose **Host this project**. Select a private IPv4 address and port (default 8765), then **Start host**. On a second PC, use **Join as worker**, discover the host and confirm the six-digit pairing code on both computers. The worker initially has view-only access.
-4. When both are on an existing LAN, skip network setup. For a new direct Ethernet connection, use **Set up direct link** in the application with the correct physical adapter and confirm the Windows administrator prompt. It does not disable the firewall or change unrelated adapters. Restore original settings when finished.
-5. Select a Blender model or load a JSON preset. Set frame range, quality, batch size and engine as appropriate. **Preflight** is read-only. **Validate and prepare** freezes the model and configuration in a paused task. Do not run it again merely to resume a task.
-6. Turn on **Keep Blender running** (default). Click **Render on host** and/or **Join rendering** on workers. Confirm device count; click **Start / Resume** to dispatch frames. On pause, current work finishes and workers release their Blender process when the job is no longer active. Stop after current frame to release a single node.
-7. On restart, choose the original workspace, confirm job ID and completed frames, then resume. Never archive the active job if you intend to continue it. In Queue and history, verify files before restoring or repairing jobs.
-8. When every required consecutive frame has been verified, select **Assemble complete frame sequence** with FFmpeg configured. A sparse preview is not a complete video. Results are in `Results/DualRender-<job-id>/frames`.
+- Timeline mode keeps the scene's frame numbers, step, keyframes and camera cuts. Still mode allows a frame and camera override. Final renders retain scene sampling and scale by default. Previews cap scale at 25% and Cycles samples at four. Built-in rendering produces PNG, including alpha and 8/16-bit support. Multilayer EXR, floating-point output and the original movie format are outside this workflow.
+- The wizard expects a self-contained file. Use File → External Data → Find Missing Files and Pack Resources, then save a copy. Bake plug-in effects, simulations, scripted drivers and external caches as needed. Checks cover visible paths and some undefined nodes. They cannot identify every custom plug-in or modification to a built-in file.
+- Pause a worker after its current frame, disconnect or exit. A running worker retries network interruptions. After restarting, reconnect and join the original host. Keep `Cache/Blender-parts` for reusable components and `Cache/Outbox` for unacknowledged results. A stale frame cannot replace a requeued frame or a different worker's lease. Local copies are removed after confirmation.
+- Click **Results** to open the active job's frames. Job records and snapshots remain in the workspace. Run only one host for a workspace.
+- **Professional mode** retains resident Blender, retry and batch settings, queue management, repair, diagnostics, FFmpeg assembly, CLI and MCP. The standalone Worker accepts built-in frames only. Use the full client for trusted film.py and command jobs. These use separate batch processes with the user's permissions.
 
-## Resident mode
+## If a new PC cannot reach the link
 
-The initial frame still loads the scene and initializes Blender. The next compatible batches reuse the process and scene. Use resident PID/reuse messages to verify this. Cache reuse is tied to a job and scene signature, including built-in driver assets and relevant configuration; custom scripts use ordinary mode. It does not change the output resolution, sampling or camera path. Actual speedup depends on scene, GPU, disk and network; continuous two-computer production speed has not been benchmarked here.
+Check expiration, adapter selection, subnet, router guest isolation and inbound TCP access for the trusted link on the host (default 8765). The HTTP transport belongs on a trusted network. No remote installation is performed.
 
-## Prerequisites and safety
+If automatic addressing is unavailable on the dedicated cable, record the selected Ethernet adapter's IPv4, DNS, gateway and DHCP settings on both PCs. After checking for conflicts, an example pair is 192.168.50.1 on the host and 192.168.50.2 on the worker, prefix length 24, no gateway or DNS on this link. Restore the recorded values afterwards. The advanced setup tool previews the adapter and asks for confirmation. Use its restore command on computers configured by that tool.
 
-Windows, Python 3.12 for source development, a compatible Blender installation or packaged portable runtime, sufficient non-C disk space, and optionally FFmpeg. Use only trusted local networks and project scripts. Do not expose the host port to the internet. Command templates run commands explicitly configured by the operator; review unfamiliar presets before loading. The portable-runtime packaging feature uses the operator's Blender installation; this release does not include Blender itself.
+## Updates and rollback
 
-## Source build and tests
+The full app checks [official releases](https://github.com/sage-owl-34-5944/DualRender-Public/releases) asynchronously. Offline use remains available. **Update now** downloads the matching stable language package. The updater checks the source, byte count and GitHub SHA-256 digest, then extracts to a sibling folder. A running host or busy client receives a notification only. Reopen when idle for installation. Switching requires confirmation. To roll back, exit the new app and launch the previous folder. Download the matching standalone Worker again from the updated host.
+
+## Build and test
+
+Use Windows x64 and Python 3.12. From the source root on a writable non-C drive, run
 
 ```powershell
 py -3.12 -m pip install -r requirements-dev.txt
-py -3.12 -m unittest discover -s tests -v
-py -3.12 -m PyInstaller DualRender.spec --noconfirm --distpath dist --workpath build/gui
-py -3.12 -m PyInstaller dualrender-cli.spec --noconfirm --distpath dist --workpath build/cli
+.\scripts\build.bat
 ```
 
-The output folders contain `DualRender-GUI.exe` with `_gui`, and `dualrender.exe` with `_cli`. Distribute both complete directories together; do not copy an EXE by itself. Source tests use temporary queues and fixtures; real Blender tests require an appropriate executable (`DR_BLENDER`). Optional project-specific integration tests must be run on a separate test workspace with a user-provided model, not on an active production queue.
-
-See [Usage](docs/Usage.md), [Networking](docs/Networking.md), [Architecture](docs/Architecture.md), [Command templates](docs/Command-Templates.md), and [CLI and MCP](docs/CLI-MCP.md). License: see `LICENSE` and accompanying third-party notices in the release package.
-
-## Source build and tests
-
-Use a writable non-C drive for the source and temporary testing area. Run scripts/build.bat from the source folder after installing requirements-dev.txt into Python 3.12. The test suite uses isolated temporary jobs and never requires your render data. Blender-dependent tests are skipped unless a suitable executable is provided.
+The build writes the source and Windows ZIPs and their checksums to `dist`. CI uses isolated folders. To include real, small Blender tests in unittest discovery, point `DR_BLENDER` at a test installation. See [physical deployment acceptance](docs/Acceptance.md), [CLI and MCP](docs/CLI-MCP.md) and [networking](docs/Networking.md).

@@ -103,6 +103,13 @@ class Session:
         self.report(f'Released resident Blender PID {self.proc.pid} · {self.batches} batches / {self.frames} frames')
 
     def run(self, w, task, out, expected):
+        from concurrent.futures import ThreadPoolExecutor
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            return self._drive(w, task, out, expected, pool)
+
+    def _drive(self, w, task, out, expected, pool):
+        sending = None
+        issued = set()
         done = set()
         lease = task['lease']
         warm = self.frames > 0
@@ -118,12 +125,13 @@ class Session:
                 event = self.lines.get(timeout=1)
             except queue.Empty:
                 if w._lease_lost.is_set():
-                    return 'paused'
+                    # Finish the in-flight frame into the outbox, but do not start another.
+                    w.stopfile.touch()
                 if time.monotonic() - last > 3600:
                     raise RuntimeError('Resident Blender has produced no frame for one hour.')
                 continue
             if event is None:
-                raise RuntimeError('Blementer exit early:' + ' | '.join(self.tail)[-480:])
+                raise RuntimeError('Blender exited early: ' + ' | '.join(self.tail)[-480:])
             if isinstance(event, tuple):
                 self.report(event[1])
                 continue
@@ -138,7 +146,12 @@ class Session:
                 continue
             if not ready:
                 raise RuntimeError('kernel not ready')
+            if tag == 'current':
+                w.current_frame = values[0]
+                continue
             if tag == 'end':
+                if sending and not sending.result():
+                    return 'paused' if w._lease_lost.is_set() else 'error' 
                 self.batches += 1
                 if len(done) == n:
                     return 'done'
@@ -150,10 +163,24 @@ class Session:
             rel = values[0]
             fid = expected[rel]
             path = out / rel
-            if fid in done or path.resolve() != path or (not path.is_file()):
+            if fid in issued or path.resolve() != path or (not path.is_file()):
                 raise RuntimeError('Invalid frame path or serial number')
             dur = time.monotonic() - last
-            if not w._put_frame(fid, task['job'], lease, path, dur, done):
+            issued.add(fid)
+            if w.pipeline and not w.stop.is_set() and len(issued)<n:
+                if sending and not sending.result():
+                    from .outbox import persist
+                    persist(w,fid,task['job'],lease,path)
+                    w.stopfile.touch()
+                    self.write('stop '+lease)
+                    return 'error'
+                sending = pool.submit(w._put_frame,fid,task['job'],lease,path,dur,done)
+                success = True
+            else:
+                previous = sending is None or sending.result()
+                sending = None
+                success = w._put_frame(fid,task['job'],lease,path,dur,done) and previous
+            if not success:
                 w.stopfile.touch()
                 self.write('stop ' + lease)
                 return 'paused' if w._lease_lost.is_set() else 'error'

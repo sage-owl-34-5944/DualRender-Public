@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.5.0
+
+- Check for stable releases asynchronously. Users choose whether to download and switch when idle. Keep the previous folder. Install manually once from 1.4.0.
+- Offer a short-lived LAN link to a standalone Worker. Confirm pairing before participation. Support link-local IPv4, verified component caching and partial download recovery.
+- Drop a Blender file, inspect dependencies and cameras, select a still or use the timeline, preview three frames and approve a returned test image. Advanced controls remain in Professional mode.
+- Preserve unacknowledged results across restarts. Resident Worker rendering can overlap a single upload, subject to host verification and leases.
+- Set Python UTF-8 on Windows CI. Run the GUI and automation checks in separate steps. Cover updates, temporary links, cache and offline results.
+
+
 ## 1.4.0 — Resident Blender
 - Public edition: generalized model-series matching and shot-project preflight; removed private project-specific drivers, internal handover material and fixtures. Built-in frame rendering retains resident mode; custom scripts use separate batches.
 

@@ -48,10 +48,12 @@ def startup(root, cache, blender):
     return '   ·   '.join(lines)
 
 def find_blender():
-    for p in [shutil.which('blender.exe'), str(Path(sys.executable).parent / 'blender.exe'), 'D:\\blender\\blender.exe']:
-        if p and Path(p).is_file():
-            return p
-    return ''
+    from glob import glob
+    paths = [shutil.which('blender.exe'),Path(sys.executable).parent/'blender.exe']
+    for root in (os.getenv('ProgramFiles','C:/Program Files'), 'D:/Program Files', 'D:/', 'E:/'):
+        paths.extend(sorted(glob(str(Path(root)/'Blender Foundation'/'Blender *'/'blender.exe')),reverse=True))
+        paths.append(Path(root)/'Blender'/'blender.exe')
+    return next((str(p) for p in paths if p and Path(p).is_file()),'')
 
 def inspect_scene(exe, model):
     result = subprocess.run([str(exe), '-b', '--factory-startup', '--disable-autoexec', str(model), '--python-exit-code', '1', '--python-expr', INSPECT], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=240, encoding='utf8', errors='replace', creationflags=core.NO_WINDOW)

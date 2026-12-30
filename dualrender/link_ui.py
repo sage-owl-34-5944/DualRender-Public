@@ -57,7 +57,7 @@ class LinkUI:
             icon.create_line(45, 23, 63, 23, width=2, dash=(3, 2), fill=fill)
             text(card, title, 19, '#142e42', 'bold').pack(anchor='w')
             text(card, desc, 10, wraplength=310, justify='left').pack(anchor='w', pady=(4, 20))
-            tk.Button(card, text='Host controls' if not i else 'Find host', bg=fill, fg='white', activebackground='#143d53', activeforeground='white', font=('Segoe UI', 11, 'bold'), bd=0, pady=10, cursor='hand2', command=lambda n=i: self.choose_role(n)).pack(fill='x')
+            tk.Button(card, text='Host controls' if not i else 'Find host', bg=fill, fg='white', activebackground='#143d53', activeforeground='white', font=('Segoe UI', 11, 'bold'), bd=0, pady=10, cursor='hand2', command=lambda n=i: self.open_wizard() if not n and hasattr(self,'open_wizard') else self.choose_role(n)).pack(fill='x')
         audit_bar = tk.Frame(center, bg=bg)
         audit_bar.pack(fill='x')
         text(audit_bar, 'Local checks /    ' + socket.gethostname(), 11, '#142e42', 'bold').pack(side='left')
@@ -178,7 +178,7 @@ class LinkUI:
         allow = False
         try:
             if not self.closing and self.c and (self.c.pairing is pairs):
-                allow = messagebox.askyesno('Host confirm pairing', f'Worker {name}（{ip}) To apply for pairing.\n\nChecking the numbers on the worker    {code}\n\nWhen the numbers are consistent and your computer is, the point is "yes" remembers the sub.', parent=self)
+                allow = messagebox.askyesno('Host confirm pairing', f'Worker {name}（{ip}) To apply for pairing.\n\nCompare this code with the worker    {code}\n\nApprove only if the codes match and you recognize the worker.', parent=self)
             if pairs.resolve(digest, allow):
                 self.report(f'{name}  ' + ('Matched, waiting for the second-hand participation.' if allow else 'Rejected pairing'))
             else:
