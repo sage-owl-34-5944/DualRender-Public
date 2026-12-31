@@ -11,9 +11,9 @@
 | 渠道 | 版本 | Windows x64 |
 | --- | --- | --- |
 | 正式版 | [v1.5.0](https://github.com/sage-owl-34-5944/DualRender-Public/releases/tag/v1.5.0) | [中文版](https://github.com/sage-owl-34-5944/DualRender-Public/releases/download/v1.5.0/DualRender-v1.5.0-Chinese-Public-Windows.zip) · [English](https://github.com/sage-owl-34-5944/DualRender-Public/releases/download/v1.5.0/DualRender-v1.5.0-English-Public-Windows.zip) |
-| 测试版 | [v1.6.0](https://github.com/sage-owl-34-5944/DualRender-Public/releases/tag/v1.6.0) | [中文版](https://github.com/sage-owl-34-5944/DualRender-Public/releases/download/v1.6.0/DualRender-v1.6.0-Chinese-Public-Windows.zip) · [English](https://github.com/sage-owl-34-5944/DualRender-Public/releases/download/v1.6.0/DualRender-v1.6.0-English-Public-Windows.zip) |
+| 测试版 | [v1.8.0](https://github.com/sage-owl-34-5944/DualRender-Public/releases/tag/v1.8.0) | [中文版](https://github.com/sage-owl-34-5944/DualRender-Public/releases/download/v1.8.0/DualRender-v1.8.0-Chinese-Public-Windows.zip) · [English](https://github.com/sage-owl-34-5944/DualRender-Public/releases/download/v1.8.0/DualRender-v1.8.0-English-Public-Windows.zip) |
 
-日常使用建议选择正式版。测试版新增专业深色工作台、校验画面、双时间轴及实际设备进度，并保留快捷副机部署。实体双机验收待完成，请在独立目录试用。自动更新仅检查正式版。
+测试版 v1.8.0 可找回原工作目录。点击 **启动主机 → 检查进度（F5）→ 继续** 即可续渲。双机请使用同版本副机，自定义脚本需完整客户端。请解压到独立目录。自动更新仅检查正式版。
 
 ## 核心功能
 
@@ -38,6 +38,7 @@ v1.5.0 正式版使用网卡选择和临时下载链接；v1.5.1 测试版增加
 
 | 版本 | 更新内容 |
 | --- | --- |
+| [v1.8.0 测试版](https://github.com/sage-owl-34-5944/DualRender-Public/releases/tag/v1.8.0) | 工作目录恢复、F5 核验、异步回传、本机直接交图、逐帧校验 FFV1 母版。 |
 | [v1.6.0 测试版](https://github.com/sage-owl-34-5944/DualRender-Public/releases/tag/v1.6.0) | 专业工作台、真实画面播放、A/B、双时间轴、实际采样和传输进度。 |
 | [v1.5.1 测试版](https://github.com/sage-owl-34-5944/DualRender-Public/releases/tag/v1.5.1) | 自动检测有线网卡、简短浏览器地址、六位一次性下载码、已信任副机重连。 |
 | [v1.5.0 正式版](https://github.com/sage-owl-34-5944/DualRender-Public/releases/tag/v1.5.0) | 工程向导、独立 Worker 下载、试帧、非强制更新、缓存/回传恢复、修复 Windows CI。 |
