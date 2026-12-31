@@ -15,6 +15,15 @@ from dualrender import core
 EXAMPLES = Path(__file__).resolve().parents[1] / "examples" / "shot-driver"
 
 
+
+def command_child(fn):
+    def start(*args, **kwargs):
+        proc = fn(*args, **kwargs)
+        proc.wait = lambda: proc.returncode
+        proc.interrupt = lambda: None
+        return contextlib.nullcontext(proc)
+    return start
+
 class FixTests(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
@@ -90,7 +99,7 @@ class FixTests(unittest.TestCase):
             fn(int(cmd), Path(kw["cwd"]))
             return NS(returncode=0)
 
-        with mock.patch.object(core.subprocess, "run", side_effect=fake):
+        with mock.patch.object(core.children, 'Child', side_effect=command_child(fake)):
             return self.w._run_command(task, self.root, self.root, None)
 
     def test_stale_auxiliary_never_accepted(self):

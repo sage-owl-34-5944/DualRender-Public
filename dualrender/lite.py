@@ -106,7 +106,7 @@ class Desktop(tk.Tk):
         self.hardware = result or {}
         if self.worker:
             self.worker.hardware = self.hardware
-        self.device.set('   ·   '.join(self.hardware.values()) or str(error))
+        self.device.set('   ·   '.join(str(v) for v in self.hardware.values()) or str(error))
 
     def active(self):
         return self.thread and self.thread.is_alive()
@@ -192,8 +192,15 @@ class Desktop(tk.Tk):
         info,self.client,status = result
         self.saved = dict(id=info['id'],secret=lan.protect(self.client.key),url=info['url'],root=self.path.get())
         core.atomic_json(self.settings,self.saved)
-        self.status.set(tr('Paired · click Join to accept frame jobs.','已配对，点击接单后才会领取逐帧任务。')+'  '+info['url'])
         self.address.set(info['url'])
+        if lan.version_mismatch(info.get('version')):
+            self.client = None
+            msg = tr(f'The host is v{info.get("version")}, this Worker is v{VERSION}. On the host click Deploy worker and download Worker again.',
+                     f'主机是 {info.get("version")}，这台副机是 {VERSION}。请在主机再点“部署副机”，重新下载 Worker。')
+            self.status.set(msg)
+            messagebox.showinfo('DualRender', msg, parent=self)
+            return
+        self.status.set(tr('Paired · click Join to accept frame jobs.','已配对，点击接单后才会领取逐帧任务。')+'  '+info['url'])
 
     def join(self):
         if not self.client:
@@ -207,7 +214,13 @@ class Desktop(tk.Tk):
             w = self.worker = core.Worker(self.client,cache,None,report=self.events.put)
             w.frames_only = w.pipeline = True
             w.hardware = self.hardware
-            w.reconnect = lambda:lan.reconnect(self.saved,addresses())[1]
+            def reconnect():
+                info,client,_=lan.reconnect(self.saved,addresses())
+                if lan.version_mismatch(info.get('version')):
+                    w.stop.set()
+                    raise RuntimeError(tr('Update Worker before reconnecting.','请更新副机再重连。'))
+                return client
+            w.reconnect=reconnect
             self.thread = threading.Thread(target=w.loop,daemon=True)
             self.thread.start()
             self.status.set(tr('Ready for frame jobs','已接单，等待主机派帧'))
@@ -226,8 +239,19 @@ class Desktop(tk.Tk):
         self.pause()
 
     def exit(self):
-        self.quitting = True
-        self.pause()
+        if self.quitting:return
+        from . import session_ui
+        choice='stop'
+        if self.active() and (self.worker.task or self.worker.proc):
+            choice=session_ui.exit_choice(self)
+            if not choice:return
+        self.quitting=True
+        if self.active():session_ui.closing(self,self.worker,choice=='stop')
+
+    def destroy(self):
+        if self.worker:
+            self.worker.interrupt()
+        super().destroy()
 
     def tick(self):
         while not self.events.empty():

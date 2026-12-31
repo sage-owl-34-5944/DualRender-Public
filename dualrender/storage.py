@@ -103,7 +103,10 @@ def default_root(settings_dir):
 def layout(value):
     root=writable_path(value)
     children=[]
-    for name in ("临时缓存","渲染成果","任务记录"):
+    zh=("临时缓存","渲染成果","任务记录")
+    en=("Cache","Results","Task Records")
+    names=en if (root/en[2]).is_dir() and not (root/zh[2]).is_dir() else zh
+    for name in names:
         path=root/name
         if writable_path(path)!=path or path.is_symlink() or getattr(path,"is_junction",lambda:False)():
             raise ValueError(f"{name} 不能是目录链接，请更换总目录。")

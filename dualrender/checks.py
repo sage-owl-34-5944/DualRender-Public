@@ -2,6 +2,7 @@
 import json
 import os
 from pathlib import Path
+from . import children
 import shutil
 import subprocess
 import sys
@@ -76,7 +77,7 @@ def find_blender():
 
 
 def inspect_scene(exe, model):
-    result = subprocess.run([str(exe), "-b", "--factory-startup", "--disable-autoexec", str(model),
+    result = children.run([str(exe), "-b", "--factory-startup", "--disable-autoexec", str(model),
                              "--python-exit-code", "1", "--python-expr", INSPECT],
                             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=240,
                             encoding="utf8", errors="replace", creationflags=core.NO_WINDOW)

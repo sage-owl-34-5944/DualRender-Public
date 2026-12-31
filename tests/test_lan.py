@@ -65,6 +65,21 @@ class LanTests(unittest.TestCase):
         self.assertFalse(h.resolve("a"*64, True))
         self.assertFalse(h.pending)
 
+    def test_version_mismatch_detects_different_host(self):
+        self.assertFalse(lan.version_mismatch("1.7.1", "1.7.1"))
+        self.assertTrue(lan.version_mismatch("", "1.7.1"))
+        self.assertTrue(lan.version_mismatch("1.7.2", "1.7.1"))
+
+    def test_hello_and_heartbeat_report_version(self):
+        info = lan.identify(self.host())
+        self.assertEqual(info.get("version"), core.VERSION)
+        key = "dr2-" + secrets.token_hex(32)
+        self.co.pairing.callback = lambda req: req[0].resolve(req[-1], True)
+        _, cl, _ = lan.pair_device(info, key)
+        cl.json("/api/heartbeat", {"node": "W1", "name": "Worker", "detail": "", "version": "1.7.0"})
+        workers = cl.json("/api/status")["workers"]
+        self.assertEqual(workers[0]["version"], "1.7.0")
+
     def test_service_loopback(self):
         url = self.host()
         ad = lan.Announcement("127.0.0.1", int(url.rsplit(":",1)[1]), self.co.pairing.identity)

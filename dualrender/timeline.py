@@ -13,6 +13,9 @@ class Frame:
     label:str
     state:str
     digest:str
+    owner:str=""
+    arrival:float=0
+    size:int=0
 @dataclass(frozen=True)
 class Timeline:
     job:str
@@ -23,19 +26,41 @@ class Timeline:
     @staticmethod
     def empty():
         return Timeline('',Path('.'),(),24.)
+def make_frame(f,shot):
+    return Frame(int(f['id']),
+        f"#{f['id']} / S{f.get('j','?')}.{f.get('k','?')}" if shot else f"#{f.get('frame',f['id'])}",
+        'failed' if f['status']=='pending' and f.get('tries',0)>=5 else f['status'],
+        str(f.get('digest','')),str(f.get('owner','')),float(f.get('arrival',0)),int(f.get('received_bytes',0)))
+
 def snapshot(co):
+    from .flow import index
     if co is None:return Timeline.empty()
     with co.lock:
         s=co.state
         if not s:return Timeline.empty()
-        rows=tuple(Frame(int(f['id']),
-            f"#{f['id']} / S{f.get('j','?')}.{f.get('k','?')}" if s.get('layout')=='shot' else f"#{f.get('frame',f['id'])}",
-            'failed' if f['status']=='pending' and f.get('tries',0)>=5 else f['status'],
-            str(f.get('digest',''))) for f in s['frames'])
+        idx=index(co)
+        previous=idx.preview
+        if previous is not None and not idx.changes:return previous
+        shot=s.get('layout')=='shot'
+        changes=idx.changes
+        idx.changes=set()
+        if previous is not None:
+            edits=[(idx.positions[k],dict(idx.rows[k])) for k in changes]
+        else:
+            initial=[dict(f) for f in s['frames']]
         fps=float(s.get('fps') or 24)
-        if not 1<=fps<=240:fps=24.
         recent=getattr(co,'_preview_latest',None)
-        return Timeline(s['job'],outputs.frames(co.root,s),rows,fps,recent[1] if recent and recent[0]==s['job'] else None)
+        folder=outputs.frames(co.root,s)
+    if previous is not None:
+        rows=list(previous.frames)
+        for pos,values in edits:rows[pos]=make_frame(values,shot)
+    else:rows=[make_frame(f,shot) for f in initial]
+    view=Timeline(s['job'],folder,tuple(rows),fps if 1<=fps<=240 else 24.,
+                  recent[1] if recent and recent[0]==s['job'] else None)
+    with co.lock:
+        if idx.preview is previous:idx.preview=view
+        else:idx.preview=None
+    return view
 def bins(rows,width):
     """At most one rectangle per horizontal pixel; preserve failures and gaps."""
     n=len(rows);width=max(1,int(width))

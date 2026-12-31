@@ -10,10 +10,10 @@ from .link_ui import LinkUI
 from .desk_ui import DeskUI, duration
 from .core import Coordinator, Client, Worker, start_server, DRIVERS, NO_WINDOW, fmt_token, read, parse_free_range, parse_range, shot_repeat_ids
 
-from . import storage
+from . import storage, continuity
 DATA_DIR = storage.data_dir()
 CACHE = DATA_DIR / "cache"
-SETTINGS = DATA_DIR / "workspace-settings.json"
+SETTINGS = DATA_DIR / "workspace-settings-v180.json"
 LINK_STATE = DATA_DIR / "direct-link-backup.json"
 MODE = {"none": "无任务", "paused": "已暂停", "running": "渲染中", "complete": "已完成"}
 TYPES = {"通用帧渲染": "frames", "命令模板": "command", "镜头驱动（film.py）": "shot"}
@@ -397,6 +397,9 @@ class App(GuidedUI, DeskUI, LinkUI, tk.Tk):
             paths=storage.Layout(root,root/"临时缓存",root/"渲染成果",root/"任务记录")
         stored.update(workspace_root=str(paths.root),host_root=str(paths.records),
                       worker_cache=str(paths.cache),output_root=str(paths.results))
+        custom=stored.get('custom_output','')
+        if custom and stored.get('output_workspace')==str(paths.root) and Path(custom).is_dir() and not storage.on_c(custom):
+            stored['output_root']=custom
         self.init_link_ui(stored)
         self.init_desk()
 
@@ -641,6 +644,11 @@ class App(GuidedUI, DeskUI, LinkUI, tk.Tk):
 
     def destroy(self):
         self.closing = True
+        if getattr(self,'worker',None) and (self.worker_active() or getattr(self.worker,'proc',None)):
+            self.worker.interrupt()
+        if hasattr(getattr(self,'firewall_session',None),'close'):
+            self.firewall_session.close()
+            self.firewall_session=None
         if hasattr(self, "_studio"): self._studio.close()
         if self.c:
             from .bootstrap import revoke
@@ -661,10 +669,19 @@ class App(GuidedUI, DeskUI, LinkUI, tk.Tk):
     def _load_settings(self):
         try:
             path=SETTINGS
+            if path.name=='workspace-settings-v180.json' and not path.exists():
+                path=DATA_DIR/'workspace-settings.json'
             if path==storage.data_dir()/path.name and not path.exists():
                 path=DATA_DIR/"settings.json"
                 if not path.exists():
                     path=storage.legacy_dir()/"settings.json"
+            if not path.exists() and SETTINGS.name=='workspace-settings-v180.json' and DATA_DIR.parent.name=='双机渲染台数据':
+                other=DATA_DIR.parent.parent/'DualRender Data'/DATA_DIR.name
+                for name in ('workspace-settings-v180.json','workspace-settings.json'):
+                    if not (other/name).is_file():continue
+                    prefs=json.loads((other/name).read_text('utf-8-sig'))
+                    if prefs.get('workspace_root') and Path(prefs['workspace_root']).is_dir():
+                        return {k:prefs[k] for k in ('workspace_root','blender','ffmpeg','last_job','custom_output','output_workspace') if k in prefs}
             return json.loads(path.read_text("utf-8-sig"))
         except Exception:
             return {}
@@ -678,6 +695,8 @@ class App(GuidedUI, DeskUI, LinkUI, tk.Tk):
             data["partner"] = self._saved_pair
             data["last_job"] = getattr(self, "last_job", "")
             data["link_leftover"] = bool(getattr(self, "link_leftover", False))
+            data['custom_output']=self.output_root.get()
+            data['output_workspace']=self.workspace_root.get()
             lan.write_json(storage.writable_path(SETTINGS), data)
             return True
         except (OSError,ValueError) as e:
@@ -713,13 +732,19 @@ class App(GuidedUI, DeskUI, LinkUI, tk.Tk):
             paths=storage.provision(selected)
             if self.c or self.server or self.worker_active() or self.starting or self.busy:
                 raise ValueError("本机已开始工作，暂时不能更换总目录。")
+            old_output=self.output_root.get()
             self.workspace_root.set(str(paths.root))
+            self.output_root.set(str(paths.results))
             if not self.save_settings():
                 self.workspace_root.set(current)
+                self.output_root.set(old_output)
                 raise OSError("无法记住设置，已保留原总目录。")
             self.host_root.set(str(paths.records))
             self.worker_cache.set(str(paths.cache))
-            self.output_root.set(str(paths.results))
+            view=getattr(self,'_studio',None)
+            if view:
+                from .continuity import history_hint
+                view.last_hint=history_hint(paths.records)
             self.storage_error=""
             if getattr(sys,"frozen",False):
                 storage.use_cache(paths.cache)
@@ -1119,7 +1144,33 @@ class App(GuidedUI, DeskUI, LinkUI, tk.Tk):
         if not self.c:
             raise ValueError("请先启动主机")
 
-    def host_start(self):
+    def host_release(self):
+        if self.starting or self.link_busy or self.busy or self._link_wait:
+            return False
+        if self.c and self.c.state and self.c.state.get("mode")=="running":
+            return False
+        if self.worker_active() or (self.c and (self.c.queue_running or self.c.status()['leased'])):
+            return False
+        try:
+            if self._control:
+                self._control.close(); self._control=None
+            if self._announce:
+                self._announce.close(); self._announce=None
+            if self.server:
+                self.server.shutdown(); self.server.server_close(); self.server=None
+            if self.hostlock:
+                self.hostlock.close(); self.hostlock=None
+        except Exception:
+            return False
+        self.c=None
+        self._host_url=""
+        try:
+            self.btn_host.state(["!disabled"])
+        except Exception:
+            pass
+        return True
+
+    def host_start(self,local_only=False):
         if not self.workspace_ready(): return
         if self.worker_active() or self._link_wait:
             return messagebox.showinfo("主机", "请先停止副机或等待连接操作结束")
@@ -1128,9 +1179,9 @@ class App(GuidedUI, DeskUI, LinkUI, tk.Tk):
         if self.starting:
             return
         try:
-            ip = parse_ip(self.host_ip.get()); port = int(self.port.get())
+            ip = '127.0.0.1' if local_only else parse_ip(self.host_ip.get()); port = 0 if local_only else int(self.port.get())
             addr = ipaddress.IPv4Address(ip)
-            if not 1 <= port <= 65535: raise ValueError("端口超出范围")
+            if not local_only and not 1 <= port <= 65535: raise ValueError("端口超出范围")
             if not (addr.is_private or addr.is_link_local or addr.is_loopback) or addr.is_unspecified:
                 raise ValueError("只允许绑定私有 IPv4 地址或本机环回地址")
             root = storage.writable_path(self.host_root.get().strip() or default_host_root())
@@ -1157,7 +1208,7 @@ class App(GuidedUI, DeskUI, LinkUI, tk.Tk):
                     self.events.put(("progress_text", f"正在核对已完成帧 {n}/{total}…（首次升级会全量校验一次，之后命中索引秒开）"))
                 c = Coordinator(root, progress=prog)
                 server = start_server(c, ip, port)
-                self.events.put(("host_ready", (c, server, lock, ip, port)))
+                self.events.put(("host_ready", (c, server, lock, ip, server.server_port)))
             except Exception as e:
                 try:
                     if lock: lock.close()
@@ -1197,6 +1248,12 @@ class App(GuidedUI, DeskUI, LinkUI, tk.Tk):
         self.pair.set(f"主机地址 {self.url.get()}    配对码 {fmt_token(c.token)}")
         self.report(f"主机已启动：{self.url.get()}，等待副机确认。")
         self.show_status(c.status())
+        if hasattr(self,'_studio'):
+            view=self._studio
+            view._last_snapshot=0
+            if c.state and c.state.get('mode')=='paused' and ip=='127.0.0.1':view.local.set(True)
+            view.last_hint=continuity.history_hint(self.host_root.get())
+        self.save_settings()
 
     def _host_error(self, msg):
         self.starting = False; self.btn_host.state(["!disabled"])
@@ -1519,6 +1576,9 @@ class App(GuidedUI, DeskUI, LinkUI, tk.Tk):
                 self.events.put(("reconnected", (info, candidate)))
                 return candidate
             self.worker.reconnect = reconnect
+        if self.c and client.url==self._host_url:
+            self.worker.local_host=self.c
+        self.worker.pipeline=True
         self.worker.resident_enabled = self.resident.get()=="1"
         self.worker.hardware = self._gpu
         self.wthread = threading.Thread(target=self.worker.loop, daemon=True)
@@ -1658,23 +1718,33 @@ class App(GuidedUI, DeskUI, LinkUI, tk.Tk):
             if ans is None:
                 return
             restore_link = bool(ans)
-        else:
-            if not messagebox.askyesno("退出", "退出将暂停主机派发；本机工作机会在当前帧结束后退出。继续？"):
-                return
+        from . import session_ui
+        from .delivery import tr
+        active = self.worker_active()
+        choice='stop'
+        if active and (self.worker.task or self.worker.proc):
+            choice=session_ui.exit_choice(self)
+            if not choice:return
+        elif self.c and self.c.state and self.c.state.get('mode')=='running':
+            if not messagebox.askyesno('DualRender',tr('Pause dispatch and exit?','暂停派发并退出？'),parent=self,default='no'):return
         self.closing = True
+        self._close_deadline = time.monotonic()+20
         self.save_settings()
         try:
             if self.c and self.c.state and self.c.state["mode"] != "complete":
                 self.c.mode("paused")
         except Exception:
             pass
-        self.stop_worker()
-        self.status.set("正在退出…")
+        if active:
+            session_ui.closing(self,self.worker,choice=='stop')
+        self.status.set(tr('Closing…','正在退出…'))
 
         def finish():
-            if self.wthread and self.wthread.is_alive():
-                self.status.set("正在等待本机工作机结束当前帧（结束后将自动恢复网络并退出）…" if restore_link else "正在等待本机工作机结束当前帧…")
-                self.after(400, finish); return
+            proc = getattr(self.worker,'proc',None) if self.worker else None
+            alive = bool(self.wthread and self.wthread.is_alive()) or bool(proc is not None and proc.poll() is None)
+            if alive:
+                self.after(200,finish)
+                return
             if restore_link:
                 self.status.set("正在恢复原网络设置（如弹出管理员许可请确认）…")
                 try:
@@ -1722,19 +1792,13 @@ def main():
         ctypes.windll.kernel32.SetDllDirectoryW(None)
     if "--self-test" in sys.argv:
         app.withdraw()
-        if '--studio-test' in sys.argv:
+        if '--studio-test' in sys.argv or '--wizard-test' in sys.argv:
             from . import wizard, studio
             wizard.attach(app)
             studio.attach(app)
-            app.choose_role(0)
-            app._studio.show()
-            assert app._studio._shown
-        if '--wizard-test' in sys.argv:
-            from . import wizard
-            wizard.attach(app)
             app.open_wizard()
-            app._wizard.withdraw()
-            assert app._wizard.go.instate(['disabled'])
+            assert app._studio._shown and not app._studio.can_dispatch()
+            assert not hasattr(app,'_wizard')
         app.update_idletasks()
         app.update()
         try:
@@ -1753,6 +1817,8 @@ def main():
     from . import wizard, updates, studio
     wizard.attach(app)
     studio.attach(app)
+    app.choose_role(0)
+    app._studio.show()
     app.after(650, lambda: updates.check(app))
     app.mainloop()
 

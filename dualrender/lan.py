@@ -158,6 +158,12 @@ def diagnose(error):
     return str(error)[:200]
 
 
+def version_mismatch(host_version, local=None):
+    from . import VERSION
+    local = VERSION if local is None else str(local)
+    host_version = str(host_version or '').strip()
+    return host_version != local
+
 def identify(url, timeout=2):
     from .core import Client
     client = Client(url, "")

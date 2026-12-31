@@ -3,6 +3,7 @@ import re
 import subprocess
 import json
 from pathlib import Path
+from . import children
 from . import core
 from .delivery import tr, sha
 
@@ -22,6 +23,10 @@ missing = [p for p in external if not os.path.exists(p)]
 trees = list(bpy.data.node_groups) + [x.node_tree for x in list(bpy.data.materials)+list(bpy.data.worlds) if x.node_tree]
 unknown = sorted({n.bl_idname for group in trees for n in group.nodes if n.type=='UNDEFINED' or n.bl_idname=='NodeUndefined'})
 print('DRSCENE '+json.dumps(dict(
+    objects=[(obj.type,obj.name[:80],not obj.hide_render) for obj in list(s.objects)[:256]],
+    scene_name=s.name, object_count=len(s.objects),
+    denoise=bool(s.cycles.use_denoising) if r.engine=="CYCLES" else False,
+    depth="8" if r.image_settings.color_depth=="8" else "16",
     start=s.frame_start,end=s.frame_end,step=s.frame_step,percent=r.resolution_percentage,
     width=r.resolution_x,height=r.resolution_y,engine=r.engine,fps=r.fps/r.fps_base,
     samples=s.cycles.samples if r.engine=='CYCLES' else None,format=r.image_settings.file_format,
@@ -36,7 +41,7 @@ def inspect(exe, model):
     if not Path(exe).is_file() or not Path(model).is_file() or Path(model).suffix.lower()!='.blend':
         raise ValueError(tr('Select blender.exe and a .blend file','请选择 blender.exe 和 .blend 文件'))
     digest = sha(model)
-    p = subprocess.run([str(exe),'-b','--factory-startup','--disable-autoexec',str(model),
+    p = children.run([str(exe),'-b','--factory-startup','--disable-autoexec',str(model),
                          '--python-exit-code','1','--python-expr',INSPECT],capture_output=True,
                        timeout=240,creationflags=core.NO_WINDOW,encoding='utf8',errors='replace')
     for line in p.stdout.splitlines():

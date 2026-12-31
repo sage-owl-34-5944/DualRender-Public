@@ -26,7 +26,7 @@ with tempfile.TemporaryDirectory() as tmp:
             a.c=NS(offer=None)
         a.host_start=launch
         d=deploy.Deployment(w)
-        with patch.object(deploy,'scan',return_value=[dict(name='Ethernet',index=1,auto=True,ips=['169.254.1.5'])]),patch.object(bootstrap,'worker_file',return_value=f):
+        with patch.object(deploy,'scan',return_value=[dict(name='Ethernet',index=1,auto=True,ips=['169.254.1.5'])]),patch.object(bootstrap,'worker_file',return_value=f),patch.object(deploy.messagebox,'askyesno',return_value=True),patch.object(deploy,'allow_inbound',return_value=True):
             d.start()
             spin(w,lambda:d.offer is not None)
             assert a.ip=='169.254.1.5' and w.url.get()=='http://169.254.1.5:8765'
@@ -41,7 +41,7 @@ with tempfile.TemporaryDirectory() as tmp:
             d.cancel()
         a.server=None; a.c=None
         rows=[dict(name='A',index=1,auto=True,ips=['169.254.1.5']),dict(name='B',index=2,auto=False,ips=['192.168.1.5'])]
-        with patch.object(deploy,'scan',return_value=rows),patch.object(bootstrap,'worker_file',return_value=f),patch.object(deploy.simpledialog,'askinteger',return_value=2) as ask:
+        with patch.object(deploy,'scan',return_value=rows),patch.object(bootstrap,'worker_file',return_value=f),patch.object(deploy.simpledialog,'askinteger',return_value=2) as ask,patch.object(deploy.messagebox,'askyesno',return_value=True),patch.object(deploy,'allow_inbound',return_value=True):
             d.start()
             spin(w,lambda:d.offer is not None)
             ask.assert_called_once()
