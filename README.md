@@ -11,9 +11,9 @@ Put an idle PC to work. DualRender uses a trusted wired or wireless LAN to distr
 | Channel | Release | Windows x64 |
 | --- | --- | --- |
 | Stable | [v1.5.0](https://github.com/sage-owl-34-5944/DualRender-Public/releases/tag/v1.5.0) | [English](https://github.com/sage-owl-34-5944/DualRender-Public/releases/download/v1.5.0/DualRender-v1.5.0-English-Public-Windows.zip) · [中文](https://github.com/sage-owl-34-5944/DualRender-Public/releases/download/v1.5.0/DualRender-v1.5.0-Chinese-Public-Windows.zip) |
-| Preview | [v1.6.0](https://github.com/sage-owl-34-5944/DualRender-Public/releases/tag/v1.6.0) | [English](https://github.com/sage-owl-34-5944/DualRender-Public/releases/download/v1.6.0/DualRender-v1.6.0-English-Public-Windows.zip) · [中文](https://github.com/sage-owl-34-5944/DualRender-Public/releases/download/v1.6.0/DualRender-v1.6.0-Chinese-Public-Windows.zip) |
+| Preview | [v1.8.0](https://github.com/sage-owl-34-5944/DualRender-Public/releases/tag/v1.8.0) | [English](https://github.com/sage-owl-34-5944/DualRender-Public/releases/download/v1.8.0/DualRender-v1.8.0-English-Public-Windows.zip) · [中文](https://github.com/sage-owl-34-5944/DualRender-Public/releases/download/v1.8.0/DualRender-v1.8.0-Chinese-Public-Windows.zip) |
 
-Use Stable for regular use. Preview adds the dark workstation, verified frame review, dual timelines and measured device progress, alongside easier wired deployment. Physical two-PC acceptance is pending. The automatic updater checks stable releases only.
+To resume in v1.8.0, open the previous workspace and select **Host → Check (F5) → Resume**. Use matching workers and the full client for custom scripts. Extract the preview into a separate folder. Automatic updates follow stable releases only.
 
 ## What it does
 
@@ -38,6 +38,7 @@ In stable v1.5.0, use the existing adapter selection and temporary worker URL. T
 
 | Version | Changes |
 | --- | --- |
+| [v1.8.0 Preview](https://github.com/sage-owl-34-5944/DualRender-Public/releases/tag/v1.8.0) | Workspace recovery, F5 checks, overlapping uploads, direct local delivery and verified FFV1 masters. |
 | [v1.6.0 Preview](https://github.com/sage-owl-34-5944/DualRender-Public/releases/tag/v1.6.0) | Workstation, verified frame playback, A/B, dual timelines and measured sample/transfer progress. |
 | [v1.5.1 Preview](https://github.com/sage-owl-34-5944/DualRender-Public/releases/tag/v1.5.1) | Wired adapter detection, shorter browser deployment address, one-time download code and trusted worker reconnect. |
 | [v1.5.0 Stable](https://github.com/sage-owl-34-5944/DualRender-Public/releases/tag/v1.5.0) | Project wizard, worker download, trial rendering, optional updates, cache and upload recovery, corrected Windows CI. |
