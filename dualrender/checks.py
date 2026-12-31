@@ -2,6 +2,7 @@
 import json
 import os
 from pathlib import Path
+from . import children
 import shutil
 import subprocess
 import sys
@@ -56,7 +57,7 @@ def find_blender():
     return next((str(p) for p in paths if p and Path(p).is_file()),'')
 
 def inspect_scene(exe, model):
-    result = subprocess.run([str(exe), '-b', '--factory-startup', '--disable-autoexec', str(model), '--python-exit-code', '1', '--python-expr', INSPECT], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=240, encoding='utf8', errors='replace', creationflags=core.NO_WINDOW)
+    result = children.run([str(exe), '-b', '--factory-startup', '--disable-autoexec', str(model), '--python-exit-code', '1', '--python-expr', INSPECT], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=240, encoding='utf8', errors='replace', creationflags=core.NO_WINDOW)
     for line in result.stdout.splitlines():
         if result.returncode == 0 and line.startswith('DRCHECK '):
             return json.loads(line[8:])

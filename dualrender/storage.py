@@ -91,7 +91,7 @@ def layout(value):
     root = writable_path(value)
     children = []
     legacy_names = ('\u4e34\u65f6\u7f13\u5b58', '\u6e32\u67d3\u6210\u679c', '\u4efb\u52a1\u8bb0\u5f55')
-    names = legacy_names if all((root / n).is_dir() for n in legacy_names) else ('Cache', 'Results', 'Task Records')
+    names = legacy_names if (root / legacy_names[2]).is_dir() else ('Cache', 'Results', 'Task Records')
     for name in names:
         path = root / name
         if writable_path(path) != path or path.is_symlink() or getattr(path, 'is_junction', lambda: False)():

@@ -36,6 +36,8 @@ def reserve(co, node, data):
             return {}
         f.update(status='leased',lease=secrets.token_hex(16),owner=node,
                  until=time.time()+LEASE,started=time.time())
+        from .flow import index
+        index(co).mark(f)
         return {'lease':f['lease']}
 
 def persist(w,fid,job,lease,p):

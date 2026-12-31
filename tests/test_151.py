@@ -68,6 +68,12 @@ class DeployTests(unittest.TestCase):
     def test_wrong_network_binding_rejected(self):
         h=NS(server=NS(server_address=('169.254.44.13',8765)),client_address=('169.254.2.5',1200),js=lambda p,s:s)
         self.assertEqual(bootstrap.serve(h,NS(offer=self.o)),404)
+    def test_firewall_rule_rejects_public_address(self):
+        self.assertEqual(deploy.rule_name(8765),'DualRender-Deploy-TCP8765')
+        with self.assertRaises(ValueError):
+            deploy.allow_inbound('8.8.8.8',8765,'Ethernet')
+        with self.assertRaises(ValueError):
+            deploy.allow_inbound('192.168.1.5',0,'Ethernet')
     def test_browser_approval_is_not_device_pairing(self):
         o=self.o
         self.assertEqual(o.submit('169.254.1.5',o.token,o.code),200)

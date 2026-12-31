@@ -19,10 +19,10 @@ class NewTests(unittest.TestCase):
         self.root = Path(tmp.name).resolve()
 
     def release(self,payload=b'abc'):
-        name = f'DualRender-v1.6.1-{updates.LANG}-Public-Windows.zip'
-        return dict(tag_name='v1.6.1',draft=False,prerelease=False,body='New',assets=[
+        name = f'DualRender-v1.8.1-{updates.LANG}-Public-Windows.zip'
+        return dict(tag_name='v1.8.1',draft=False,prerelease=False,body='New',assets=[
             dict(name=name,state='uploaded',size=len(payload),digest='sha256:'+hashlib.sha256(payload).hexdigest(),
-                 browser_download_url=f'https://github.com/{updates.REPO}/releases/download/v1.6.1/{name}')])
+                 browser_download_url=f'https://github.com/{updates.REPO}/releases/download/v1.8.1/{name}')])
 
     def test_optional_exact_language(self):
         data = self.release()

@@ -62,3 +62,5 @@ jobs:
         run: python tests/gui_151.py
       - name: gui_160 workstation
         run: python tests/gui_160.py
+      - name: gui_170 integrated desktop
+        run: python tests/gui_170.py

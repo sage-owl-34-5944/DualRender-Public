@@ -16,16 +16,21 @@ SIZE = 4 * 1024 * 1024
 def public_hardware(row):
     if not isinstance(row, dict):
         return {}
-    return {k: ' '.join(str(row[k]).split())[:240] for k in ('gpu', 'vram', 'driver') if row.get(k)}
+    clean = {k: ' '.join(str(row[k]).split())[:240] for k in ('gpu', 'vram', 'driver') if row.get(k)}
+    value=row.get("util")
+    if type(value) is int and 0<=value<=100:
+        clean["util"]=value
+    return clean
+
 
 def hardware(driver=''):
     try:
         smi = Path(os.environ.get('SystemRoot', 'C:\\Windows')) / 'System32' / 'nvidia-smi.exe'
         if smi.is_file():
-            p = subprocess.run([str(smi), '--query-gpu=name,memory.used,memory.total,driver_version', '--format=csv,noheader,nounits'], capture_output=True, text=True, encoding='utf8', errors='replace', timeout=4, check=True, creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
+            p = subprocess.run([str(smi), '--query-gpu=name,memory.used,memory.total,driver_version,utilization.gpu', '--format=csv,noheader,nounits'], capture_output=True, text=True, encoding='utf8', errors='replace', timeout=4, check=True, creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
             data = [r.split(', ') for r in p.stdout.splitlines() if r.strip()]
             if data:
-                return public_hardware(dict(gpu=' / '.join((r[0] for r in data)), vram=' / '.join((f'{int(r[1]) / 1024:.1f}/{int(r[2]) / 1024:.1f} GiB' for r in data)), driver=' / '.join((r[3] for r in data))))
+                return public_hardware(dict(util=max((int(row[4]) for row in data if len(row)>4 and row[4].isdigit()),default=None),gpu=' / '.join((r[0] for r in data)), vram=' / '.join((f'{int(r[1]) / 1024:.1f}/{int(r[2]) / 1024:.1f} GiB' for r in data)), driver=' / '.join((r[3] for r in data))))
     except (OSError, subprocess.SubprocessError, IndexError, ValueError):
         pass
     names, totals = ([], [])
@@ -182,3 +187,4 @@ def report(role, info, status, test, health=''):
         if tests:
             test = tests[0]
     return dict(version=VERSION, time=time.strftime('%Y-%m-%d %H:%M:%S'), role=role, hardware=public_hardware(info), local_check=health, task={k: status.get(k) for k in stats}, computers=[dict(index=i, hardware=public_hardware(w.get('hardware')), **{k: w.get(k) for k in metrics}) for i, w in enumerate(status.get('workers', []), 1)], link_test=test, link_tests=tests)
+

@@ -9,6 +9,7 @@ import threading
 import time
 from . import telemetry
 from pathlib import Path
+from . import children
 from .storage import worker_env
 NO_WINDOW = getattr(subprocess, 'CREATE_NO_WINDOW', 0)
 
@@ -61,7 +62,7 @@ class Session:
         self.began = time.monotonic()
         tmp = base / 'resident-tmp'
         tmp.mkdir(exist_ok=True)
-        self.proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, creationflags=NO_WINDOW, cwd=base, env=worker_env(tmp))
+        self.proc = children.Child(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, creationflags=NO_WINDOW, cwd=base, env=worker_env(tmp))
         self.reader = threading.Thread(target=self._read, daemon=True)
         self.reader.start()
 
@@ -80,7 +81,7 @@ class Session:
                         self.lines.put(('progress',progress))
                         progress_at=time.monotonic()
                         prior_phase=progress[0]
-                    if line.startswith(('DR DEVICE', 'Traceback', 'Error:', 'RuntimeError:', 'ValueError:')):
+                    if line.startswith(('DR BACKEND','DR DEVICE', 'Traceback', 'Error:', 'RuntimeError:', 'ValueError:')):
                         self.lines.put(('log', line[:350]))
         finally:
             self.lines.put(None)
@@ -102,6 +103,7 @@ class Session:
                     except subprocess.TimeoutExpired:
                         self.proc.kill()
                         self.proc.wait()
+        self.proc.release()
         self.reader.join(timeout=2)
         for stream in (self.proc.stdin, self.proc.stdout):
             try:
@@ -144,6 +146,8 @@ class Session:
                 if event[0]=="progress":
                     w.render_progress.observe(event[1])
                 else:
+                    if event[1].startswith('DR BACKEND'):w.backend=event[1][11:][:100]
+                    if event[1].startswith('DR DEVICE') and 'CPU' in event[1]:w.backend='CPU'
                     self.report(event[1])
                 continue
             token, tag, *values = json.loads(event)
@@ -192,7 +196,12 @@ class Session:
             else:
                 previous = sending is None or sending.result()
                 sending = None
-                success = w._put_frame(fid,task['job'],lease,path,dur,done) and previous
+                from .flow import send_last
+                if not previous:
+                    from .outbox import persist
+                    persist(w,fid,task['job'],lease,path)
+                    return 'error'
+                success=send_last(w,task,fid,path,dur,done)
             if not success:
                 w.stopfile.touch()
                 self.write('stop ' + lease)

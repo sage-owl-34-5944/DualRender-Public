@@ -7,6 +7,15 @@ from PIL import Image
 from dualrender import core
 from dualrender.workspace import Workspace
 
+
+def command_child(fn):
+    def start(*args, **kwargs):
+        proc = fn(*args, **kwargs)
+        proc.wait = lambda: proc.returncode
+        proc.interrupt = lambda: None
+        return contextlib.nullcontext(proc)
+    return start
+
 class DisposableTests(unittest.TestCase):
 
     def setUp(self):
@@ -40,7 +49,7 @@ class DisposableTests(unittest.TestCase):
         return SimpleNamespace(returncode=0)
 
     def run_fake(self):
-        with patch.object(core.subprocess, 'run', side_effect=self.fake_command):
+        with patch.object(core.children, 'Child', side_effect=command_child(self.fake_command)):
             self.w.run_task(self.t)
         self.assertEqual(list(self.scratch.iterdir()), [], self.logs)
 
@@ -97,7 +106,7 @@ class DisposableTests(unittest.TestCase):
         def crash(*a, **kw):
             (Path(kw['cwd']) / 'part.png').write_bytes(self.raw)
             raise RuntimeError('synthetic')
-        with patch.object(core.subprocess, 'run', side_effect=crash), self.assertRaises(RuntimeError):
+        with patch.object(core.children, 'Child', side_effect=command_child(crash)), self.assertRaises(RuntimeError):
             self.w.run_task(self.t)
         self.assertEqual(list(self.scratch.iterdir()), [sentinel])
         self.assertEqual(self.co.status()['pending'], 2)
@@ -119,7 +128,7 @@ class DisposableTests(unittest.TestCase):
                     if driver == 'frames':
                         self.assertTrue(p.with_suffix('.ack').exists())
             proc = SimpleNamespace(stdout=emit(), wait=lambda: 0)
-            with patch.object(core.subprocess, 'Popen', return_value=contextlib.nullcontext(proc)), patch.object(self.w, 'fetch_asset'), patch.object(self.c, 'put', return_value={'ok': True}) as send:
+            with patch.object(core.children, 'Child', return_value=contextlib.nullcontext(proc)), patch.object(self.w, 'fetch_asset'), patch.object(self.c, 'put', return_value={'ok': True}) as send:
                 self.w.run_task(t)
                 self.assertEqual(send.call_count, 2)
             self.assertEqual(list(self.scratch.iterdir()), [])
@@ -167,7 +176,7 @@ class DisposableTests(unittest.TestCase):
         self.co.release('node1', self.t['job'], self.t['lease'], 'paused')
         self.co.state['chunk'] = 1
         self.t = self.c.json('/api/claim', self.w.info())
-        with patch.object(core.subprocess, 'run', side_effect=partial):
+        with patch.object(core.children, 'Child', side_effect=command_child(partial)):
             self.w.run_task(self.t)
             base = self.w.cache
             self.assertTrue((base / 'project' / 'job.json').exists())

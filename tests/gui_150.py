@@ -5,7 +5,7 @@ import sys
 import tempfile
 import time
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
-from dualrender import gui, lite, wizard, updates, storage
+from dualrender import gui, lite, studio, wizard, updates, storage
 from tkinter import messagebox
 
 with tempfile.TemporaryDirectory() as temp, patch.object(gui,'list_local_ips',return_value=[]), patch.object(gui.App,'_check_leftover_link'), patch.object(storage,'data_dir',return_value=Path(temp)):
@@ -18,11 +18,12 @@ with tempfile.TemporaryDirectory() as temp, patch.object(gui,'list_local_ips',re
     a.report_callback_exception=lambda *args: errors.append(args)
     try:
         wizard.attach(a)
+        studio.attach(a)
         a.open_wizard()
-        w=a._wizard
-        w.withdraw()
+        w=a._studio
+        assert w._shown and not hasattr(a,"_wizard")
         a.update()
-        assert w.go.instate(['disabled'])
+        assert not w.can_dispatch()
         w.single.set(True)
         w.toggle()
         assert w.last.instate(['disabled']) and w.cameras.instate(['readonly'])
@@ -34,8 +35,8 @@ with tempfile.TemporaryDirectory() as temp, patch.object(gui,'list_local_ips',re
                 time.sleep(.02)
             assert not a._checking and not a.busy and not a.server and not a.worker
         assert not errors,errors
-        w.pro()
-        assert a.advanced
+        w.advanced_panel()
+        assert w.page=="advanced" and w._shown
     finally:
         a.destroy()
     with patch.object(lite.checks,'display_drivers',return_value='mock'):

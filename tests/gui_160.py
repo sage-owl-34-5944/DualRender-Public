@@ -37,7 +37,7 @@ with tempfile.TemporaryDirectory() as temp, patch.object(gui,'list_local_ips',re
   v.toggle_left();v.toggle_left();v.toggle_right();v.toggle_right()
   v.update_devices({'workers':[{'node':'w','name':'Worker','online':True,'hardware':{'gpu':'Fixture GPU','vram':'8 GiB'},'progress':{'fid':1,'phase':'sampling','sample':16,'total':32,'elapsed':2}}]})
   assert float(v.samplebar['value'])==50
-  v.legacy();assert not v._shown
+  v.advanced_panel();assert v._shown and v.page=='advanced'
   v.show();a.update()
   assert not errors,errors
  finally:

@@ -1,6 +1,7 @@
 """Reproducible component archives from a stock Windows Blender tree."""
 import os
 from pathlib import Path
+from . import children
 import re
 import shutil
 import subprocess
@@ -61,7 +62,7 @@ def check(exe, expected):
                 env.pop(key)
         env.update(BLENDER_USER_SCRIPTS=td, BLENDER_USER_EXTENSIONS=td, PYTHONNOUSERSITE='1')
         expr = "import bpy; assert hasattr(bpy.context.scene, 'cycles'); import _cycles; print('DR_OK',bpy.app.version_string)"
-        result = subprocess.run([str(exe),'-b','--factory-startup','--disable-autoexec','--python-exit-code','1','--python-expr',expr],
+        result = children.run([str(exe),'-b','--factory-startup','--disable-autoexec','--python-exit-code','1','--python-expr',expr],
                                 cwd=td, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                                 timeout=100, creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0))
         if result.returncode or b'Traceback' in result.stdout or b'DR_OK' not in result.stdout or sha(exe)!=expected:

@@ -10,6 +10,7 @@ from __future__ import annotations
 import hashlib, hmac, json, os, re, secrets, shutil, socket, subprocess, sys, tempfile, threading, time, urllib.error, urllib.request, uuid, zipfile
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from . import children
 from PIL import Image
 from . import VERSION, outputs, resident
 from . import telemetry
@@ -69,7 +70,7 @@ def probe_blend(exe, model, options=None):
     """Read resolution / fps / frame range from a .blend without opening a UI."""
     pct = (options or {}).get('resolution_percent')
     expr = 'import bpy,json; s=bpy.context.scene; r=s.render; pct=int(' + (str(int(pct)) if pct else 'int(r.resolution_percentage)') + "); print('DRPROBE'+json.dumps({'w':int(r.resolution_x*pct/100),'h':int(r.resolution_y*pct/100),'fps':round(r.fps/r.fps_base,4),'start':int(s.frame_start),'end':int(s.frame_end),'engine':str(r.engine)}))"
-    out = subprocess.run([str(exe), '-b', '--factory-startup', '--disable-autoexec', str(model), '--python-exit-code', '1', '--python-expr', expr], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=240, creationflags=NO_WINDOW, encoding='utf-8', errors='replace').stdout or ''
+    out = children.run([str(exe), '-b', '--factory-startup', '--disable-autoexec', str(model), '--python-exit-code', '1', '--python-expr', expr], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=240, creationflags=NO_WINDOW, encoding='utf-8', errors='replace').stdout or ''
     for line in out.splitlines():
         if line.startswith('DRPROBE'):
             return json.loads(line[7:].strip())
@@ -247,15 +248,19 @@ if str(opts.get("device", "GPU")).upper() != "CPU":
                 for d in cp.devices:
                     d.use = (d.type == typ)
                 if any(d.use for d in cp.devices):
+                    print("DR BACKEND",typ,[d.name for d in cp.devices if d.use],flush=True)
                     picked = True
                     break
             except Exception:
                 pass
         sc.cycles.device = "GPU" if picked else "CPU"
+        if not picked and r.engine=='CYCLES':print('DR DEVICE CPU FALLBACK',flush=True)
     except Exception:
         pass
 else:
     sc.cycles.device = "CPU"
+if isinstance(opts.get("denoise"),bool) and r.engine=="CYCLES":
+    sc.cycles.use_denoising=opts["denoise"]
 if opts.get("samples"):
     sc.cycles.samples = int(opts["samples"])
 if opts.get("resolution_percent"):
@@ -265,7 +270,7 @@ mode = getattr(r.image_settings,"color_mode","RGB")
 r.image_settings.file_format = "PNG"
 r.image_settings.color_mode = mode if mode in {"BW","RGBA","RGB"} else "RGB"
 r.image_settings.color_depth = "8" if depth=="8" else "16"
-r.image_settings.compression = 20
+r.image_settings.compression = 0 if opts.get('pack_png') and r.resolution_x*r.resolution_y<=9000000 else 20
 print("DR DEVICE", r.engine, r.resolution_x, r.resolution_y, r.resolution_percentage, getattr(getattr(sc, "cycles", None), "device", "?"), flush=True)
 total = len(q["todo"])
 for i, (fid, frame) in enumerate(q["todo"], 1):
@@ -304,7 +309,8 @@ else:
     print("DR COMPLETE", total, flush=True)
 '''
 
-class Coordinator(JobQueue):
+from . import flow
+class Coordinator(flow.Dispatch,JobQueue):
 
     def __init__(self, root, progress=None):
         from .storage import writable_path
@@ -403,6 +409,8 @@ class Coordinator(JobQueue):
                 owner = str(ev.get('owner', ''))
                 self.done_log.append((float(ev.get('ts', 0)), dur, owner))
                 self._preview_latest = (job, fid)
+                byid[fid]["arrival"] = float(ev.get("ts") or 0)
+                byid[fid]["received_bytes"] = int(ev.get("bytes") or 0)
                 if owner and dur > 0:
                     self._node_durs.setdefault(owner, []).append(dur)
         if frames and all((f['status'] == 'done' for f in frames)):
@@ -432,6 +440,7 @@ class Coordinator(JobQueue):
         atomic_json(self.jobdir() / 'archived-active.json', self._snapshot_dict())
 
     def _journal(self, ev):
+        if ev.get('e') in ('reset','requeue'):self._index=None
         ev = dict(ev)
         ev['ts'] = round(time.time(), 3)
         if self.journal:
@@ -444,6 +453,7 @@ class Coordinator(JobQueue):
         return outputs.frames(self.root, self.state) / f'{int(fid):06}.png'
 
     def reconcile(self, progress=None):
+        self._index=None
         """Verify completed frames against sidecars; uses the verify index to skip re-hashing unchanged files."""
         if not self.state:
             return
@@ -457,10 +467,13 @@ class Coordinator(JobQueue):
             digest = ''
             try:
                 digest = p.with_suffix('.sha256').read_text('ascii').strip()
-            except OSError:
+            except (OSError,UnicodeError):
                 pass
+            expected=f.get('digest','')
             ok = False
-            if digest:
+            if digest and expected and digest!=expected:
+                self.blocked_job=self.state['job']
+            elif digest:
                 if idx.matches(f['id'], p, digest):
                     ok = True
                 elif verify_image(p, digest, size):
@@ -468,7 +481,7 @@ class Coordinator(JobQueue):
                     idx.record(f['id'], p, digest)
             elif p.is_file():
                 d = sha(p)
-                if verify_image(p, d, size):
+                if (not expected or d==expected) and verify_image(p, d, size):
                     ok = True
                     digest = d
                     side = p.with_suffix('.sha256')
@@ -479,6 +492,7 @@ class Coordinator(JobQueue):
                     except OSError:
                         pass
                     idx.record(f['id'], p, digest)
+            if not ok and p.is_file():self.blocked_job=self.state['job']
             if ok:
                 if f['status'] != 'done' or f['digest'] != digest:
                     f.update(status='done', digest=digest, lease='', until=0)
@@ -543,7 +557,12 @@ class Coordinator(JobQueue):
                     raise ValueError('Please select a valid.blend model file')
                 if not blender or not blender.is_file():
                     raise ValueError('Please choose blender.exe')
-                probe = probe_blend(blender, model, options)
+                checked=getattr(self,'inspected',None)
+                if checked and expected_sources and checked['digest']==expected_sources.get('model.blend') and checked['engine_sha']==sha(blender):
+                    pct=int(options.get('resolution_percent') or checked['percent'])
+                    probe=dict(w=int(checked['width']*pct/100),h=int(checked['height']*pct/100),fps=checked['fps'],start=checked['start'],end=checked['end'])
+                else:
+                    probe = probe_blend(blender, model, options)
                 start, end = (int(probe['start']), int(probe['end']))
                 total = end - start + 1
                 if total < 1:
@@ -597,11 +616,12 @@ class Coordinator(JobQueue):
                 meta = {}
                 before = ''
                 if model:
-                    before = sha(model)
+                    before=sha(model)
+                    initial_identity=flow.identity(model)
                     if expected_sources is not None and expected_sources.get('model.blend') != before:
                         raise ValueError('Model changes after precheck. Try again.')
                     shutil.copyfile(model, assets / 'model.blend')
-                    if sha(assets / 'model.blend') != before or sha(model) != before:
+                    if sha(assets / 'model.blend') != before or flow.identity(model)!=initial_identity:
                         raise ValueError('Change in source model during copying, please try again after modeling has been saved')
                     meta['model.blend'] = {'sha': before, 'size': (assets / 'model.blend').stat().st_size}
                 if driver == 'shot':
@@ -650,22 +670,14 @@ class Coordinator(JobQueue):
                 raise
             return self.status()
 
-    def reap(self):
-        if not self.state:
-            return False
-        now = time.time()
-        changed = False
-        for f in self.state['frames']:
-            if f['status'] == 'leased' and f['until'] < now:
-                f.update(status='pending', owner='', lease='', until=0)
-                changed = True
-        return changed
 
-    def seen(self, node, name, detail, hardware=None):
+
+    def seen(self, node, name, detail, hardware=None, version=''):
         from .diagnostics import public_hardware
         hw = public_hardware(hardware) if hardware else self.workers.get(node, {}).get('hardware', {})
+        ver = str(version or '')[:32]
         self.viewers.pop(node, None)
-        self.workers[node] = dict(name=str(name)[:80], detail=str(detail)[:180], seen=time.time(), hardware=hw)
+        self.workers[node] = dict(name=str(name)[:80], detail=str(detail)[:180], seen=time.time(), hardware=hw, version=ver)
 
     def _batch_size(self, node, available):
         limit = self.state['chunk']
@@ -680,124 +692,18 @@ class Coordinator(JobQueue):
         typical = sum(times.values()) / len(times)
         rates = {n: 1 / max(0.05, times.get(n, typical)) for n in active}
         share = rates[node] / sum(rates.values())
-        leased = sum((f['status'] == 'leased' and f['owner'] in rates for f in self.state['frames']))
+        leased = sum(f['owner'] in rates for f in flow.index(self).active.values())
         fair = max(1, round((available + leased) * share))
         quota = max(1, round(limit * rates[node] / max(rates.values())))
         return min(available, limit, fair, quota)
 
-    def claim(self, node, name, detail, hardware=None):
-        with self.lock:
-            self.seen(node, name, detail, hardware)
-            self.reap()
-            s = self.state
-            if not s or s['mode'] != 'running':
-                return {'mode': s['mode'] if s else 'none', 'job': s['job'] if s else ''}
-            try:
-                outputs.frames(self.root, s, check=True)
-            except ValueError:
-                self.mode('paused')
-                raise
-            if any((f['status'] == 'leased' and f['owner'] == node for f in s['frames'])):
-                return {'mode': 'busy', 'job': s['job']}
-            available = [f for f in s['frames'] if f['status'] == 'pending' and f['tries'] < 5]
-            if not available:
-                return {'mode': 'waiting', 'job': s['job']}
-            lease = secrets.token_hex(16)
-            now = time.time()
-            batch = available[:self._batch_size(node, len(available))]
-            changed = {}
-            for f in batch:
-                f.update(status='leased', owner=node, lease=lease, until=now + LEASE, tries=f['tries'] + 1, started=now)
-                changed[str(f['id'])] = f['tries']
-            self._journal({'e': 'tries', 'n': changed})
-            keys = ('id', 'j', 'k', 'n') if s['layout'] == 'shot' else ('id', 'frame')
-            return {'mode': 'work', 'epoch': outbox.epoch(self), 'job': s['job'], 'lease': lease, 'driver': s['driver'], 'layout': s['layout'], 'profile': s.get('profile', ''), 'assets': s['assets'], 'size': s['size'], 'engine': s['engine'], 'engine_sha': s['engine_sha'], 'frames': [[f[k] for k in keys] for f in batch]}
 
-    def heartbeat(self, node, name, detail, job='', lease='', hardware=None, progress=None):
-        with self.lock:
-            self.seen(node, name, detail, hardware)
-            self.reap()
-            self.workers[node]['progress'] = {}
-            if not self.state:
-                return {'mode': 'none', 'valid': False}
-            active = job == self.state['job'] and any((f['status'] == 'leased' and f['owner'] == node and (f['lease'] == lease) for f in self.state['frames']))
-            if active:
-                valid_fids = {f['id'] for f in self.state['frames'] if f['status']=='leased' and f['owner']==node and f['lease']==lease}
-                self.workers[node]['progress'] = telemetry.checked(progress,valid_fids)
-                until = time.time() + LEASE
-                for f in self.state['frames']:
-                    if f['status'] == 'leased' and f['owner'] == node and (f['lease'] == lease):
-                        f['until'] = until
-            return {'mode': self.state['mode'], 'valid': active}
 
-    def release(self, node, job, lease, why):
-        with self.lock:
-            s = self.state
-            if s and s['job'] == job:
-                changed = {}
-                for f in s['frames']:
-                    if f['status'] == 'leased' and f['owner'] == node and (f['lease'] == lease):
-                        if why == 'paused':
-                            f['tries'] = max(0, f['tries'] - 1)
-                        f.update(status='pending', owner='', lease='', until=0)
-                        changed[str(f['id'])] = f['tries']
-                if changed:
-                    self._journal({'e': 'tries', 'n': changed})
-            return {'ok': True}
 
-    def upload(self, node, job, lease, fid, digest, data, dur=None):
-        with self.lock:
-            self.reap()
-            s = self.state
-            if not s or job != s['job']:
-                raise ValueError('Job version mismatch')
-            f = next((x for x in s['frames'] if x['id'] == fid), None)
-            if not f:
-                raise ValueError('Frame does not belong to this job')
-            if f['status'] == 'done':
-                if not lease or f['lease'] != lease or f['owner'] != node:
-                    raise ValueError('Lease expired: frame completed by another batch')
-                if digest != f['digest'] or hashlib.sha256(data).hexdigest() != digest:
-                    raise ValueError('Upload content mismatch with completed frame')
-                return {'ok': True, 'already': True, 'mode': s['mode']}
-            if f['status'] != 'leased' or f['lease'] != lease or f['owner'] != node:
-                raise ValueError('Lease expired: this frame has been reassigned')
-            if hashlib.sha256(data).hexdigest() != digest:
-                raise ValueError('Transfer Validation Failed')
-            try:
-                outputs.frames(self.root, s, check=True)
-            except ValueError:
-                self.mode('paused')
-                raise
-            p = self.images(fid)
-            tmp = p.with_suffix('.partial.png')
-            tmp.write_bytes(data)
-            if not verify_image(tmp, digest, s.get('size')):
-                tmp.unlink(missing_ok=True)
-                raise ValueError('PNG invalid or resolution error')
-            os.replace(tmp, p)
-            side = p.with_suffix('.sha256')
-            st = side.with_suffix('.tmp')
-            st.write_text(digest, 'ascii')
-            os.replace(st, side)
-            now = time.time()
-            try:
-                dval = float(dur) if dur not in (None, '') else max(0.0, now - float(f.get('started') or now))
-            except (TypeError, ValueError):
-                dval = max(0.0, now - float(f.get('started') or now))
-            dval = max(0.0, min(dval, 24 * 3600.0))
-            f.update(status='done', digest=digest, until=0, dur=dval)
-            if self.verified:
-                self.verified.record(fid, p, digest)
-            self._journal({'e': 'done', 'fid': fid, 'owner': node, 'digest': digest, 'dur': round(dval, 2)})
-            self._preview_latest = (s["job"], fid)
-            self.done_log.append((now, dval, node))
-            if dval > 0:
-                self._node_durs.setdefault(node, []).append(dval)
-            if all((x['status'] == 'done' for x in s['frames'])):
-                s['mode'] = 'complete'
-                self._close_run()
-            return {'ok': True, 'mode': s['mode']}
+
+
+
+
 
     def _close_run(self):
         if self.run_since:
@@ -806,6 +712,8 @@ class Coordinator(JobQueue):
 
     def mode(self, m):
         with self.lock:
+            if m=='running' and self.state and self.blocked_job==self.state['job']:
+                raise ValueError(delivery.tr('Check progress before resuming','请先检查进度并处理异常文件'))
             if m == 'paused':
                 self.queue_running = False
             if not self.state:
@@ -988,21 +896,22 @@ class Coordinator(JobQueue):
             s = self.state
             frames = s['frames'] if s else []
             now = time.time()
-            done = sum((1 for f in frames if f['status'] == 'done'))
-            leased = sum((1 for f in frames if f['status'] == 'leased'))
-            failed = sum((1 for f in frames if f['status'] == 'pending' and f['tries'] >= 5))
-            pending = len(frames) - done - leased - failed
-            allnodes = set(self.workers) | {f['owner'] for f in frames if f['owner']}
+            idx=flow.index(self) if s else None
+            done,leased,failed=(idx.done,len(idx.active),len(idx.failed)) if idx else (0,0,0)
+            pending=len(frames)-done-leased-failed
+            active_rows=idx.active.values() if idx else ()
+            counts=idx.owners if idx else {}
+            allnodes=set(self.workers)|set(counts)|{f['owner'] for f in active_rows}
             nodes = []
             for node in sorted(allnodes):
                 w = self.workers.get(node, {'name': node, 'seen': 0, 'detail': ''})
-                cur = [f['id'] for f in frames if f['owner'] == node and f['status'] == 'leased']
+                cur = [f['id'] for f in active_rows if f['owner'] == node and f['status'] == 'leased']
                 durs = [d for d in self._node_durs.get(node, []) if 0 < d < 6 * 3600]
-                nodes.append(dict(node=node, name=w['name'], online=now - w['seen'] < 25, detail=w['detail'], assigned_count=len(cur), batch_eta=round(len(cur) * resident.steady(durs), 1) if cur and durs and (now - w['seen'] < 25) else None, hardware=w.get('hardware', {}), done=sum((1 for f in frames if f['owner'] == node and f['status'] == 'done')), assigned=f'{min(cur)}–{max(cur)}（{len(cur)}）' if cur else '—', avg_sec=round(sum(durs) / len(durs), 1) if durs else None))
+                nodes.append(dict(node=node, name=w['name'], online=now - w['seen'] < 25, detail=w['detail'], assigned_count=len(cur), batch_eta=round(len(cur) * resident.steady(durs), 1) if cur and durs and (now - w['seen'] < 25) else None, hardware=w.get('hardware', {}), version=w.get('version', ''), done=counts.get(node,0), assigned=f'{min(cur)}–{max(cur)}（{len(cur)}）' if cur else '—', avg_sec=round(sum(durs) / len(durs), 1) if durs else None))
             for public in nodes:
                 node = public['node']
                 w = self.workers.get(node,{})
-                public['progress'] = telemetry.visible(w,{f['id'] for f in frames if f['status']=='leased' and f['owner']==node},now)
+                public['progress'] = telemetry.visible(w,{f['id'] for f in active_rows if f['status']=='leased' and f['owner']==node},now)
             mode = s['mode'] if s else 'none'
             running = mode == 'running'
             active = self.active_seconds + (now - self.run_since if running and self.run_since else 0.0)
@@ -1016,14 +925,15 @@ class Coordinator(JobQueue):
                 elif active > 1 and done > 0:
                     rate = len(recent) / max(1, win)
             if running and leased and (rate > 0):
-                live = [self._node_durs.get(n, []) for n, w in self.workers.items() if now - w['seen'] < 25 and n not in self.viewers and any((f['owner'] == n and f['status'] == 'leased' for f in frames))]
+                live = [self._node_durs.get(n, []) for n, w in self.workers.items() if now - w['seen'] < 25 and n not in self.viewers and any((f['owner'] == n and f['status'] == 'leased' for f in active_rows))]
                 if live and all((len(d) >= 5 and resident.steady(d) > 0 for d in live)):
                     target = sum((1 / resident.steady(d) for d in live))
                     rate = 0.7 * target + 0.3 * rate
             eta = None
             if running and rate > 1e-09 and (len(frames) - done > 0):
                 eta = (len(frames) - done) / rate
-            failed_list = [dict(id=f['id'], j=f.get('j', 0), k=f.get('k', 0), frame=f.get('frame', 0), tries=f['tries']) for f in frames if f['status'] == 'pending' and f['tries'] >= 5][:300]
+            failed_list=[dict(id=f['id'],j=f.get('j',0),k=f.get('k',0),frame=f.get('frame',0),tries=f['tries'])
+                         for f in list(idx.failed.values())[:300]] if idx else []
             if viewer:
                 self.viewers.pop(viewer, None)
                 self.viewers[viewer] = now
@@ -1083,6 +993,10 @@ def handler_for(c):
                     return self.js(c.status())
                 if self.path == '/api/runtime':
                     return self.js(c.runtime_info() or {})
+                blocks=re.fullmatch(r'/api/blocks/([0-9a-f]{16})/(index|[0-9]{1,3})',self.path)
+                if blocks:
+                    from . import delta
+                    return delta.serve(self,c,blocks)
                 match = re.fullmatch('/api/component/([0-9a-f]{64})',self.path)
                 if match and any(x['sha']==match[1] for x in (c.runtime_info() or {}).get('components',[])):
                     return self.stream(c.root/'components'/(match[1]+'.zip'))
@@ -1129,11 +1043,15 @@ def handler_for(c):
                     c.save_test(node, d.get('result'))
                     return self.js({'saved': True})
                 if self.path == '/api/resume':
+                    if d.get('version')!=VERSION:return self.js({})
                     return self.js(outbox.reserve(c,node,d))
+                if self.path == '/api/tail':
+                    return self.js(flow.extend(c,node,d.get('job'),d.get('lease')))
                 if self.path == '/api/claim':
-                    return self.js(c.claim(node, name, detail, d.get('hardware')))
+                    return self.js(c.claim(node,name,detail,d.get('hardware'),d.get('version',''),
+                        trailing=d.get('trailing',''),capacity=d.get('capacity',0),frames_only=d.get('frames_only',False)))
                 if self.path == '/api/heartbeat':
-                    return self.js(c.heartbeat(node, name, detail, d.get('job', ''), d.get('lease', ''), d.get('hardware'), d.get('progress')))
+                    return self.js(c.heartbeat(node, name, detail, d.get('job', ''), d.get('lease', ''), d.get('hardware'), d.get('progress'), d.get('version', '')))
                 if self.path == '/api/release':
                     return self.js(c.release(node, d.get('job', ''), d.get('lease', ''), d.get('why', 'error')))
                 self.js({'error': 'Unknown path'}, 404)
@@ -1153,10 +1071,10 @@ def handler_for(c):
                 n = int(self.headers.get('Content-Length', '0'))
                 if not 0 < n <= MAX_IMAGE:
                     raise ValueError('Image size invalid')
-                data = self.rfile.read(n)
-                if len(data) != n:
-                    raise ValueError('Transfer aborted.')
-                self.js(c.upload(self.headers.get('X-DR-Node', ''), self.headers.get('X-DR-Job', ''), self.headers.get('X-DR-Lease', ''), int(m[1]), self.headers.get('X-DR-SHA256', ''), data, self.headers.get('X-DR-Dur', '')))
+                self.connection.settimeout(15)
+                self.js(c.upload(self.headers.get('X-DR-Node',''),self.headers.get('X-DR-Job',''),
+                                 self.headers.get('X-DR-Lease',''),int(m[1]),self.headers.get('X-DR-SHA256',''),
+                                 self.rfile,self.headers.get('X-DR-Dur',''),length=n))
             except Exception as e:
                 self.js({'error': str(e)}, 409)
     return Handler
@@ -1183,6 +1101,8 @@ class Client:
         self.net = urllib.request.build_opener(urllib.request.ProxyHandler({}), _NoRedirect())
 
     def json(self, path, data=None, timeout=10):
+        if path in ('/api/claim','/api/heartbeat','/api/resume') and isinstance(data,dict):
+            data={'version':VERSION,**data}
         req = urllib.request.Request(self.url + path, headers={'X-DR-Key': self.key})
         if data is not None:
             req.data = json.dumps(data).encode()
@@ -1219,7 +1139,7 @@ class Client:
         req = urllib.request.Request(self.url + f'/api/frame/{fid}',method='PUT',data=chunks(),headers={
             'Content-Length':str(size),'X-DR-Key':self.key,'X-DR-Node':node,'X-DR-Job':job,
             'X-DR-Lease':lease,'X-DR-SHA256':digest,'X-DR-Dur':str(round(float(dur or 0),2))})
-        with self.net.open(req,timeout=120) as r:
+        with self.net.open(req,timeout=15) as r:
             self.transfer = f'↑ #{fid}  100%  {size/2**20/max(.001,time.monotonic()-started):.1f} MiB/s'
             self.transfer_at = time.monotonic()
             return json.load(r)
@@ -1250,6 +1170,7 @@ class Worker:
         self.stopfile = None
         self.hardware = {}
         self.reconnect = None
+        self._abort = threading.Event()
         self._finished = threading.Event()
         self._lease_lost = threading.Event()
         self._renewed = time.monotonic()
@@ -1262,9 +1183,10 @@ class Worker:
     def info(self, detail=None):
         if detail is not None:
             self.detail = detail
-        return dict(node=self.node, name=self.name, detail=self.detail, hardware=self.hardware)
+        return dict(node=self.node, name=self.name, detail=(getattr(self,'backend','')+' '+self.detail).strip(), hardware=self.hardware, version=VERSION)
 
     def _heartbeat(self):
+        flow.renew_tail(self)
         task = self.task
         info = task or {}
         r = self.client.json('/api/heartbeat', {**self.info(), 'job': info.get('job', ''), 'lease': info.get('lease', ''), 'progress': self.render_progress.read(self.client)}, timeout=8)
@@ -1280,7 +1202,7 @@ class Worker:
 
     def hardware_loop(self):
         from .diagnostics import hardware
-        while not self._finished.wait(10):
+        while not self._finished.wait(3):
             if self.task:
                 try:self.hardware=hardware(self.hardware.get("driver",""))
                 except Exception:pass
@@ -1295,15 +1217,8 @@ class Worker:
                         self._lease_lost.set()
                         self.stopfile.touch()
 
-    def fetch_asset(self, job, name, base, meta):
-        target = base / name
-        if target.is_symlink() or target.resolve().parent != base:
-            raise ValueError('Temporary file location anomaly')
-        stamp = base / (name + '.ok')
-        if target.is_file() and sha(target)==meta['sha'] and target.stat().st_size == meta['size'] and stamp.is_file() and (stamp.read_text('ascii').strip() == meta['sha']):
-            return
-        self.client.download(f'/api/asset/{job}/{name}', target, meta)
-        stamp.write_text(meta['sha'], 'ascii')
+    def fetch_asset(self,job,name,base,meta):
+        flow.fetch(self,job,name,base,meta)
 
     def ensure_engine(self, task):
         if not task.get('engine_sha'):
@@ -1334,13 +1249,15 @@ class Worker:
         return exe
 
     def _put_frame(self, fid, job, lease, p, dur, done):
+        from .pngpack import maybe
+        maybe(self.task,p)
         p = outbox.persist(self, fid, job, lease, p)
         deadline = time.monotonic() + LEASE
         while time.monotonic() < deadline:
             if self._lease_lost.is_set():
                 return False
             try:
-                result = self.client.put(fid, self.node, job, lease, p, dur=dur)
+                result = flow.transfer(self,fid,job,lease,p,dur)
                 if not isinstance(result, dict) or result.get('ok') is not True:
                     self.report(f'frames {fid} Not confirmed by host, stop this shipment and return the schedule')
                     return False
@@ -1411,18 +1328,15 @@ class Worker:
                             raise ValueError('Shot driver verification failed')
                     cmd[-3:] = [str(Path(__file__).with_name('bridge.py').resolve()), '--', driver]
                     self.session = resident.Session(key, cmd, base, self.report)
-                    self.proc = self.session.proc
+                    self._own(self.session.proc)
                 self._idle_since = 0.0
                 expected = {'%02d/%05d.png' % (r[1], r[2]) if driver == 'shot' else '%06d.png' % r[0]: r[0] for r in task['frames']}
                 result = self.session.run(self, task, out, expected)
-                if result == 'done' and (not self._discard):
-                    memory = resident.memory()
-                    if memory:
-                        s = self.session
-                        s.memory = (s.memory + [memory])[-3:]
-                        if resident.pressure(s.memory):
-                            self.report('The display continues to rise, and has been sent back to reload the scene.')
-                            self._end_session()
+                if result=='done' and not self._discard:
+                    flow.sample_memory(self)
+                    if getattr(self.session,'reload_for_memory',False):
+                        self.report(delivery.tr('Reloading after sustained VRAM pressure','显存持续上涨，下一批重新加载'))
+                        self._end_session()
                 return result
             except Exception as exc:
                 self.report('Resident Blender failed. Confirmed frames preserved; remaining frames returned: ' + str(exc))
@@ -1435,8 +1349,8 @@ class Worker:
         rc = -1
         upload_failed = False
         self._t_batch = time.time()
-        with subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, encoding='utf-8', errors='replace', creationflags=NO_WINDOW, cwd=base, env=worker_env(out)) as proc:
-            self.proc = proc
+        with children.Child(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, encoding='utf-8', errors='replace', creationflags=NO_WINDOW, cwd=base, env=worker_env(out)) as proc:
+            self._own(proc)
             t_last = time.time()
             for line in proc.stdout:
                 self.render_progress.observe(telemetry.parse_line(line))
@@ -1507,7 +1421,12 @@ class Worker:
             cmd = template.replace('{blender}', str(exe) if exe else '').replace('{blend}', str(base / 'model.blend') if (base / 'model.blend').exists() else '').replace('{frame}', str(frame)).replace('{fid}', str(fid)).replace('{outdir}', str(frame_dir)).replace('{out}', str(target)).replace('{stem}', f'{int(fid):06d}')
             self.detail = f'Command rendering {i}/{total} Frame (Framework) {frame}）'
             self.report(f'Enforcement {i}/{total} frames: {cmd}')
-            r = subprocess.run(cmd, shell=True, cwd=str(frame_dir), creationflags=NO_WINDOW, env=worker_env(out))
+            with children.Child(cmd,shell=True,cwd=str(frame_dir),creationflags=NO_WINDOW,env=worker_env(out)) as r:
+                self._own(r)
+                r.wait()
+                self.proc=None
+            if self._abort.is_set():
+                return 'paused'
             if r.returncode != 0:
                 self.report(f'frames {fid} Command exit code {r.returncode}')
                 rc = r.returncode
@@ -1632,7 +1551,9 @@ class Worker:
             return why == 'done'
         finally:
             try:
-                self.client.json('/api/release', {**self.info(), 'job': job, 'lease': lease, 'why': why})
+                if self._abort.is_set():why='paused'
+                if not (flow.tail_active(self) and self._tail.lease==lease):
+                    self.client.json('/api/release', {**self.info(), 'job': job, 'lease': lease, 'why': why})
             except Exception:
                 pass
             with self._task_lock:
@@ -1650,7 +1571,9 @@ class Worker:
         try:
             self._claim_loop()
         finally:
+            if flow.tail_active(self):self._tail.thread.join()
             self._finished.set()
+            self._previous_blend=(None,b'',[])
             self._batch_loop = False
             self._clear_workspace()
 
@@ -1659,10 +1582,10 @@ class Worker:
         last_at = 0.0
         while not self.stop.is_set():
             try:
-                outbox.replay(self)
+                if not flow.tail_active(self):outbox.replay(self)
                 if self.stop.is_set():
                     break
-                t = self.client.json('/api/claim', self.info(), timeout=10)
+                t = flow.request(self)
                 last_err = ''
                 if t['mode'] == 'work':
                     self.run_task(t)
@@ -1673,7 +1596,7 @@ class Worker:
                     self._idle_since = self._idle_since or time.monotonic()
                     if time.monotonic() - self._idle_since >= 90 or not self.resident_enabled:
                         self._end_session()
-                self.stop.wait(2)
+                self.stop.wait(.25 if t["mode"] in ("waiting","busy","paused") else .8)
             except Exception as e:
                 self._clear_workspace()
                 if self.reconnect and (not self.stop.is_set()) and (isinstance(e, (urllib.error.URLError, ConnectionError, TimeoutError)) or 'Pair Error' in str(e)):
@@ -1692,6 +1615,39 @@ class Worker:
                     last_at = now
                 self.stop.wait(6)
         self.report('Worker stopped')
+
+    def _own(self,proc):
+        self.proc=proc
+        if self._abort.is_set():
+            proc.interrupt()
+
+    def interrupt(self):
+        # A normal pause drains the frame. Only explicit stop/exit interrupts it.
+        self._abort.set()
+        try:
+            self.halt()
+        except OSError as exc:
+            self.report(str(exc))
+        proc=self.proc
+        if proc is None:
+            return
+        try:
+            proc.interrupt()
+        except Exception as exc:
+            self.report(str(exc))
+        wait=getattr(proc,'wait',None)
+        poll=getattr(proc,'poll',None)
+        if callable(wait) and (not callable(poll) or poll() is None):
+            try:
+                wait(timeout=8)
+            except Exception:
+                kill=getattr(proc,'kill',None)
+                if callable(kill) and proc.poll() is None:
+                    kill()
+                    try:
+                        wait(timeout=5)
+                    except Exception:
+                        pass
 
     def halt(self):
         with self._task_lock:

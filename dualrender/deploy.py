@@ -47,6 +47,17 @@ def reason(rows):
     return tr('No usable address yet. Check automatic IPv4 and link-local policy on both Ethernet ports.',
               '尚无可用地址。请检查两端以太网是否自动获取 IPv4、系统是否允许链路本地地址。')
 
+def rule_name(port):
+    return 'DualRender-Deploy-TCP'+str(int(port))
+
+def _ps_quote(value):
+    return "'"+str(value).replace("'","''")+"'"
+
+def allow_inbound(ip,port,nic=''):
+    from .firewall import open_session
+    if not bootstrap.local(ip) or not 1<=int(port)<=65535:raise ValueError('Invalid LAN address or port')
+    return open_session(ip,int(port))
+
 def alias_for(server,ip,port):
     name = server.rstrip('.').lower()
     if not name.endswith('.local'):
@@ -127,6 +138,7 @@ class Deployment:
             self.label = f'{name} · {kind} · {ip}'
             self.scanning = True
             self.w.deploy_note.set(self.label+'   '+tr('Starting host…','正在启动主机…'))
+            if not self.confirm(ip):return self.cancel()
             a._set_bind_ip(ip)
             a.host_start()
             self.started(g,ip)
@@ -141,19 +153,54 @@ class Deployment:
         if not self.app.server or self.app.server.server_address[0]!=ip:
             return self.w.deploy_note.set(tr('Could not bind. Check the selected adapter, workspace and port.',
                                              '启动失败，请检查网卡、工作目录和端口占用。'))
-        self.open()
+        self.open(confirmed=True)
 
-    def open(self):
+    def confirm(self,ip):
+        return messagebox.askyesno('DualRender',tr(
+            'Host on this LAN address? Only the selected adapter is used. IP settings stay unchanged.',
+            '在此地址启动局域网主机？只使用选定网卡，不会改动 IP。')+'\n'+ip,parent=self.w,default='no')
+
+    def open(self,confirmed=False):
+        a=self.app
+        ip,port=a.server.server_address
+        if not confirmed and not self.confirm(ip):return
+        if not bootstrap.worker_file().is_file():
+            return self.w.deploy_note.set(tr('Worker executable missing. Extract the complete archive.','缺少副机程序，请完整解压安装包。'))
+        if getattr(a,'firewall_session',None):return self.ready()
+        if not messagebox.askyesno('DualRender',tr(
+            'Temporarily allow local subnet access through Windows Firewall? Choose No to use your existing rules. The rule ends with the host.',
+            '允许本地子网临时通过 Windows 防火墙？主机退出时撤销。选“否”沿用现有规则。')+f'\n{ip}   TCP {port}',parent=self.w,default='no'):
+            return self.ready()
+        generation=self.generation
+        self.scanning=True
+        a.link_busy=True
+        self.w.deploy_note.set(tr('Waiting for Windows…','等待 Windows 授权…'))
+        def finished(session,error):
+            self.scanning=False
+            a.link_busy=False
+            if error:return self.w.deploy_note.set(str(error)[:220])
+            a.firewall_session=session
+            if generation!=self.generation:
+                if hasattr(session,'close'):session.close()
+                a.firewall_session=None
+                return
+            self.ready()
+        background(self.w,lambda:allow_inbound(ip,port),finished)
+
+    def ready(self):
         try:
-            offer = self.offer = bootstrap.enable(self.app)
+            offer=self.offer=bootstrap.enable(self.app)
         except Exception as exc:
             return self.w.deploy_note.set(str(exc))
+        self.w.network_requested=True
+        if hasattr(self.w,'verified'):self.w.verified=None
+        self.app.c.only_node=None
         self.w.url.set(offer.url)
         self.w.backup.set(offer.url)
         self.w.join_code.set(offer.code)
         self.w.deploy_note.set((self.label or offer.ip)+'  ·  '+tr(
-            'Open the address on the other PC, enter the code and approve the download here. If .local fails use the IP link.',
-            '副机浏览器打开地址，输入加入码后在这里批准下载。.local 打不开就用备用地址。'))
+            'On the other PC open the address, enter the code, run Worker, then click Join.',
+            '请在副机打开上面的地址，输入加入码，运行 Worker，再点接单。'))
         self.resolve(offer,0)
 
     def resolve(self,offer,i):

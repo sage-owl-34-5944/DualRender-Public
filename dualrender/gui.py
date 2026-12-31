@@ -7,10 +7,10 @@ from . import APP, VERSION, checks, lan, control, outputs
 from .link_ui import LinkUI
 from .desk_ui import DeskUI, duration
 from .core import Coordinator, Client, Worker, start_server, DRIVERS, NO_WINDOW, fmt_token, read, parse_free_range, parse_range, shot_repeat_ids
-from . import storage
+from . import storage, continuity
 DATA_DIR = storage.data_dir()
 CACHE = DATA_DIR / 'cache'
-SETTINGS = DATA_DIR / 'workspace-settings.json'
+SETTINGS = DATA_DIR / 'workspace-settings-v180.json'
 LINK_STATE = DATA_DIR / 'direct-link-backup.json'
 MODE = {'none': 'No job', 'paused': 'Paused', 'running': 'Rendering', 'complete': 'Completed'}
 TYPES = {'Frame rendering': 'frames', 'Command template': 'command', 'Shot-based (film.py)': 'shot'}
@@ -396,6 +396,9 @@ class App(GuidedUI, DeskUI, LinkUI, tk.Tk):
             root = Path(requested)
             paths = storage.Layout(root, root / 'Cache', root / 'Results', root / 'Task Records')
         stored.update(workspace_root=str(paths.root), host_root=str(paths.records), worker_cache=str(paths.cache), output_root=str(paths.results))
+        custom=stored.get('custom_output','')
+        if custom and stored.get('output_workspace')==str(paths.root) and Path(custom).is_dir() and not storage.on_c(custom):
+            stored['output_root']=custom
         self.init_link_ui(stored)
         self.init_desk()
 
@@ -637,6 +640,11 @@ class App(GuidedUI, DeskUI, LinkUI, tk.Tk):
 
     def destroy(self):
         self.closing = True
+        if getattr(self,'worker',None) and (self.worker_active() or getattr(self.worker,'proc',None)):
+            self.worker.interrupt()
+        if hasattr(getattr(self,'firewall_session',None),'close'):
+            self.firewall_session.close()
+            self.firewall_session=None
         if hasattr(self, "_studio"): self._studio.close()
         if self.c:
             from .bootstrap import revoke
@@ -653,11 +661,20 @@ class App(GuidedUI, DeskUI, LinkUI, tk.Tk):
 
     def _load_settings(self):
         try:
-            path = SETTINGS
+            path=SETTINGS
+            if path.name=='workspace-settings-v180.json' and not path.exists():
+                path=DATA_DIR/'workspace-settings.json'
             if path == storage.data_dir() / path.name and (not path.exists()):
                 path = DATA_DIR / 'settings.json'
                 if not path.exists():
                     path = storage.legacy_dir() / 'settings.json'
+            if not path.exists() and SETTINGS.name=='workspace-settings-v180.json' and DATA_DIR.parent.name=='DualRender Data':
+                other=DATA_DIR.parent.parent/'\u53cc\u673a\u6e32\u67d3\u53f0\u6570\u636e'/DATA_DIR.name
+                for name in ('workspace-settings-v180.json','workspace-settings.json'):
+                    if not (other/name).is_file():continue
+                    prefs=json.loads((other/name).read_text('utf-8-sig'))
+                    if prefs.get('workspace_root') and Path(prefs['workspace_root']).is_dir():
+                        return {k:prefs[k] for k in ('workspace_root','blender','ffmpeg','last_job','custom_output','output_workspace') if k in prefs}
             return json.loads(path.read_text('utf-8-sig'))
         except Exception:
             return {}
@@ -670,6 +687,8 @@ class App(GuidedUI, DeskUI, LinkUI, tk.Tk):
             data['partner'] = self._saved_pair
             data['last_job'] = getattr(self, 'last_job', '')
             data['link_leftover'] = bool(getattr(self, 'link_leftover', False))
+            data['custom_output']=self.output_root.get()
+            data['output_workspace']=self.workspace_root.get()
             lan.write_json(storage.writable_path(SETTINGS), data)
             return True
         except (OSError, ValueError) as e:
@@ -704,13 +723,19 @@ class App(GuidedUI, DeskUI, LinkUI, tk.Tk):
             paths = storage.provision(selected)
             if self.c or self.server or self.worker_active() or self.starting or self.busy:
                 raise ValueError('The machine has begun its work and cannot be replaced for the time being.')
+            old_output=self.output_root.get()
             self.workspace_root.set(str(paths.root))
+            self.output_root.set(str(paths.results))
             if not self.save_settings():
                 self.workspace_root.set(current)
+                self.output_root.set(old_output)
                 raise OSError('Cannot remember settings. Original master directory is kept.')
             self.host_root.set(str(paths.records))
             self.worker_cache.set(str(paths.cache))
-            self.output_root.set(str(paths.results))
+            view=getattr(self,'_studio',None)
+            if view:
+                from .continuity import history_hint
+                view.last_hint=history_hint(paths.records)
             self.storage_error = ''
             if getattr(sys, 'frozen', False):
                 storage.use_cache(paths.cache)
@@ -1007,7 +1032,7 @@ class App(GuidedUI, DeskUI, LinkUI, tk.Tk):
             self.report(f'{title}Canceled, no network settings changed.')
         elif status == 'exists':
             self.report('This computer has an existing direct-link configuration: ' + msg)
-            messagebox.showinfo(title, msg + '\nIf you need to reconfigure, please start with "restoring the network".' if msg else 'This machine is equipped with a direct company.')
+            messagebox.showinfo(title, msg + '\nIf you need to reconfigure, please start with "restoring the network".' if msg else 'Direct Ethernet connection ready.')
         else:
             self.report(f'{title}：{msg or status}')
         self.save_settings()
@@ -1117,7 +1142,33 @@ class App(GuidedUI, DeskUI, LinkUI, tk.Tk):
         if not self.c:
             raise ValueError('Please start the host first.')
 
-    def host_start(self):
+    def host_release(self):
+        if self.starting or self.link_busy or self.busy or self._link_wait:
+            return False
+        if self.c and self.c.state and self.c.state.get('mode')=='running':
+            return False
+        if self.worker_active() or (self.c and (self.c.queue_running or self.c.status()['leased'])):
+            return False
+        try:
+            if self._control:
+                self._control.close(); self._control=None
+            if self._announce:
+                self._announce.close(); self._announce=None
+            if self.server:
+                self.server.shutdown(); self.server.server_close(); self.server=None
+            if self.hostlock:
+                self.hostlock.close(); self.hostlock=None
+        except Exception:
+            return False
+        self.c=None
+        self._host_url=''
+        try:
+            self.btn_host.state(['!disabled'])
+        except Exception:
+            pass
+        return True
+
+    def host_start(self,local_only=False):
         if not self.workspace_ready():
             return
         if self.worker_active() or self._link_wait:
@@ -1127,10 +1178,10 @@ class App(GuidedUI, DeskUI, LinkUI, tk.Tk):
         if self.starting:
             return
         try:
-            ip = parse_ip(self.host_ip.get())
-            port = int(self.port.get())
+            ip = '127.0.0.1' if local_only else parse_ip(self.host_ip.get())
+            port = 0 if local_only else int(self.port.get())
             addr = ipaddress.IPv4Address(ip)
-            if not 1 <= port <= 65535:
+            if not local_only and not 1 <= port <= 65535:
                 raise ValueError('Port Expire')
             if not (addr.is_private or addr.is_link_local or addr.is_loopback) or addr.is_unspecified:
                 raise ValueError('Only private IPv4 addresses or home rings are allowed to return to the address.')
@@ -1161,7 +1212,7 @@ class App(GuidedUI, DeskUI, LinkUI, tk.Tk):
                     self.events.put(('progress_text', f'Checking completed frames {n}/{total}... (the first upgrade will be fully verified, and the index will be applied in seconds)'))
                 c = Coordinator(root, progress=prog)
                 server = start_server(c, ip, port)
-                self.events.put(('host_ready', (c, server, lock, ip, port)))
+                self.events.put(('host_ready', (c, server, lock, ip, server.server_port)))
             except Exception as e:
                 try:
                     if lock:
@@ -1204,6 +1255,12 @@ class App(GuidedUI, DeskUI, LinkUI, tk.Tk):
         self.pair.set(f'Host address {self.url.get()}    Pairing code {fmt_token(c.token)}')
         self.report(f'Host started: {self.url.get()}Waiting for confirmation.')
         self.show_status(c.status())
+        if hasattr(self,'_studio'):
+            view=self._studio
+            view._last_snapshot=0
+            if c.state and c.state.get('mode')=='paused' and ip=='127.0.0.1':view.local.set(True)
+            view.last_hint=continuity.history_hint(self.host_root.get())
+        self.save_settings()
 
     def _host_error(self, msg):
         self.starting = False
@@ -1291,7 +1348,7 @@ class App(GuidedUI, DeskUI, LinkUI, tk.Tk):
         try:
             self.need_host()
             if mode == 'running' and (not self.c.state):
-                raise ValueError('Please have some "check and prepare."')
+                raise ValueError('Select Validate and prepare first.')
             if mode == 'running' and (not messagebox.askyesno('Start rendering', f'''About to send the current task"{self.c.state.get('title', '')}"\nOnly participating computers will claim frames.\n\nConfirm starting rendering?''', default='no')):
                 return
             self.c.mode(mode)
@@ -1522,6 +1579,9 @@ class App(GuidedUI, DeskUI, LinkUI, tk.Tk):
                 self.events.put(('reconnected', (info, candidate)))
                 return candidate
             self.worker.reconnect = reconnect
+        if self.c and client.url==self._host_url:
+            self.worker.local_host=self.c
+        self.worker.pipeline=True
         self.worker.resident_enabled = self.resident.get() == '1'
         self.worker.hardware = self._gpu
         self.wthread = threading.Thread(target=self.worker.loop, daemon=True)
@@ -1662,25 +1722,35 @@ class App(GuidedUI, DeskUI, LinkUI, tk.Tk):
             if ans is None:
                 return
             restore_link = bool(ans)
-        elif not messagebox.askyesno('Exit', "The exit will suspend the host's distribution; the job offer will be withdrawn after the current frame."):
-            return
+        from . import session_ui
+        from .delivery import tr
+        active = self.worker_active()
+        choice='stop'
+        if active and (self.worker.task or self.worker.proc):
+            choice=session_ui.exit_choice(self)
+            if not choice:return
+        elif self.c and self.c.state and self.c.state.get('mode')=='running':
+            if not messagebox.askyesno('DualRender',tr('Pause dispatch and exit?','暂停派发并退出？'),parent=self,default='no'):return
         self.closing = True
+        self._close_deadline = time.monotonic()+20
         self.save_settings()
         try:
             if self.c and self.c.state and (self.c.state['mode'] != 'complete'):
                 self.c.mode('paused')
         except Exception:
             pass
-        self.stop_worker()
-        self.status.set('Exiting...')
+        if active:
+            session_ui.closing(self,self.worker,choice=='stop')
+        self.status.set(tr('Closing…','正在退出…'))
 
         def finish():
-            if self.wthread and self.wthread.is_alive():
-                self.status.set('Waiting for the current frame of the machine (after which the network will be automatically restored and exited)...' if restore_link else 'Waiting for this machine to close the current frame...')
-                self.after(400, finish)
+            proc = getattr(self.worker,'proc',None) if self.worker else None
+            alive = bool(self.wthread and self.wthread.is_alive()) or bool(proc is not None and proc.poll() is None)
+            if alive:
+                self.after(200,finish)
                 return
             if restore_link:
-                self.status.set('Restored original network settings (validation of eject administrator permissions)...')
+                self.status.set('Restoring network settings. Approve the Windows prompt if requested.')
                 try:
                     self.update_idletasks()
                 except Exception:
@@ -1724,19 +1794,13 @@ def main():
         ctypes.windll.kernel32.SetDllDirectoryW(None)
     if '--self-test' in sys.argv:
         app.withdraw()
-        if '--studio-test' in sys.argv:
+        if '--studio-test' in sys.argv or '--wizard-test' in sys.argv:
             from . import wizard, studio
             wizard.attach(app)
             studio.attach(app)
-            app.choose_role(0)
-            app._studio.show()
-            assert app._studio._shown
-        if '--wizard-test' in sys.argv:
-            from . import wizard
-            wizard.attach(app)
             app.open_wizard()
-            app._wizard.withdraw()
-            assert app._wizard.go.instate(['disabled'])
+            assert app._studio._shown and not app._studio.can_dispatch()
+            assert not hasattr(app,'_wizard')
         app.update_idletasks()
         app.update()
         try:
@@ -1755,6 +1819,8 @@ def main():
     from . import wizard, updates, studio
     wizard.attach(app)
     studio.attach(app)
+    app.choose_role(0)
+    app._studio.show()
     app.after(650, lambda: updates.check(app))
     app.mainloop()
 if __name__ == '__main__':
